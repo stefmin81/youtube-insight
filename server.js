@@ -2,25 +2,45 @@
 const express = require("express");
 const cors = require("cors");
 const dotenv = require("dotenv");
-const rateLimit = require("express-rate-limit");
+const { rateLimit } = require("express-rate-limit");
 
 dotenv.config();
 
 const app = express();
 
+app.set("trust proxy", 1);
+
 app.use(cors());
 app.use(express.json());
-const apiLimiter = rateLimit({
+
+const commentsLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 20,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: {
+        error: "Hai raggiunto il limite temporaneo di recupero commenti. Riprova più tardi."
+    }
+});
+
+const analysisLimiter = rateLimit({
     windowMs: 60 * 60 * 1000,
     limit: 5,
     standardHeaders: "draft-7",
     legacyHeaders: false,
+    skipFailedRequests: true,
     message: {
-        error: "Hai raggiunto il limite di 5 richieste all'ora. Riprova più tardi."
+        error: "Hai già completato 5 analisi nell'ultima ora. Riprova più tardi."
     }
 });
 
-app.use("/api/", apiLimiter);
+const testLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 2,
+    standardHeaders: "draft-7",
+    legacyHeaders: false
+});
+
 app.use(express.static(__dirname));
 
 const API_KEY = process.env.YOUTUBE_API_KEY;
@@ -80,7 +100,7 @@ app.get("/api/status", (req, res) => {
     });
 });
 
-app.post("/api/comments", async (req, res) => {
+app.post("/api/comments", commentsLimiter, async (req, res) => {
     try {
         if (!API_KEY) {
             return res.status(500).json({
@@ -190,8 +210,7 @@ app.post("/api/comments", async (req, res) => {
         });
     }
 });
-
-app.get("/api/gemini-test", async (req, res) => {
+app.get("/api/gemini-test", testLimiter, async (req, res) => {
     try {
         if (!GEMINI_API_KEY) {
             return res.status(500).json({
@@ -242,8 +261,7 @@ app.get("/api/gemini-test", async (req, res) => {
         });
     }
 });
-
-app.post("/api/analyze", async (req, res) => {
+app.post("/api/analyze", analysisLimiter, async (req, res) => {
     try {
         if (!GEMINI_API_KEY) {
             return res.status(500).json({
