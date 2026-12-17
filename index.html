@@ -1,0 +1,545 @@
+
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#111827">
+    <title>YouTube Insight</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 24px 16px 48px;
+            background: #f3f4f6;
+            color: #1f2937;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+                sans-serif;
+            line-height: 1.6;
+        }
+
+        .container {
+            max-width: 760px;
+            margin: 0 auto;
+        }
+
+        h1 {
+            margin: 0 0 6px;
+            font-size: 30px;
+            letter-spacing: -0.8px;
+        }
+
+        .subtitle {
+            margin: 0 0 26px;
+            color: #6b7280;
+        }
+
+        .panel {
+            background: white;
+            border-radius: 14px;
+            padding: 22px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+        }
+
+        label {
+            display: block;
+            font-weight: 600;
+            margin-bottom: 8px;
+        }
+
+        input {
+            width: 100%;
+            padding: 14px;
+            border: 1px solid #d1d5db;
+            border-radius: 9px;
+            font-size: 16px;
+            margin-bottom: 14px;
+        }
+
+        button {
+            border: 0;
+            border-radius: 9px;
+            padding: 12px 17px;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        button:disabled {
+            opacity: 0.55;
+            cursor: not-allowed;
+        }
+
+        .primary {
+            width: 100%;
+            background: #2563eb;
+            color: white;
+        }
+
+        .secondary {
+            background: #e5e7eb;
+            color: #1f2937;
+            margin-right: 8px;
+            margin-bottom: 8px;
+        }
+
+        #status {
+            margin-top: 16px;
+            color: #4b5563;
+            font-size: 14px;
+            white-space: pre-wrap;
+        }
+
+        .section-title {
+            font-size: 21px;
+            margin: 0 0 14px;
+            letter-spacing: -0.3px;
+        }
+
+        .summary-box {
+            background: #eff6ff;
+            border-left: 4px solid #2563eb;
+            border-radius: 8px;
+            padding: 18px;
+            margin-bottom: 22px;
+        }
+
+        .summary-box h3 {
+            margin: 0 0 10px;
+            font-size: 18px;
+        }
+
+        .analysis-text {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            font-size: 15px;
+        }
+
+        .analysis-section {
+            margin-top: 24px;
+        }
+
+        .analysis-section h3 {
+            font-size: 17px;
+            margin-bottom: 8px;
+        }
+
+        .comment-card {
+            border: 1px solid #e5e7eb;
+            border-radius: 10px;
+            padding: 15px;
+            margin-top: 12px;
+            background: #fff;
+        }
+
+        .comment-meta {
+            display: flex;
+            justify-content: space-between;
+            gap: 12px;
+            color: #6b7280;
+            font-size: 13px;
+            margin-bottom: 8px;
+        }
+
+        .comment-text {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            font-size: 14px;
+        }
+
+        .likes {
+            color: #374151;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+
+        .small-note {
+            color: #6b7280;
+            font-size: 13px;
+            margin-top: 8px;
+        }
+
+        .hidden {
+            display: none;
+        }
+
+        @media (max-width: 480px) {
+            body {
+                padding: 18px 12px 36px;
+            }
+
+            .panel {
+                padding: 17px;
+            }
+
+            h1 {
+                font-size: 26px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <main class="container">
+
+        <h1>YouTube Insight</h1>
+        <p class="subtitle">
+            Analizza le opinioni del pubblico attraverso i commenti di YouTube.
+        </p>
+
+        <section class="panel">
+            <label for="videoUrl">Link del video YouTube</label>
+
+            <input
+                type="url"
+                id="videoUrl"
+                placeholder="https://www.youtube.com/watch?v=..."
+                autocomplete="url"
+            >
+
+            <button class="primary" id="analyzeButton" onclick="analyzeVideo()">
+                Analizza i commenti
+            </button>
+
+            <div id="status" role="status"></div>
+        </section>
+
+        <div id="result" class="hidden">
+
+            <section class="panel">
+                <h2 class="section-title">Analisi del pubblico</h2>
+
+                <div id="summary" class="summary-box">
+                </div>
+
+                <div style="margin-bottom: 18px;">
+                    <button class="secondary" onclick="listenAnalysis()">
+                        Ascolta analisi
+                    </button>
+
+                    <button class="secondary" onclick="stopAnalysis()">
+                        Ferma lettura
+                    </button>
+                </div>
+
+                <div id="detailedAnalysis" class="analysis-text"></div>
+
+                <p id="analysisCount" class="small-note"></p>
+            </section>
+
+            <section class="panel">
+                <h2 class="section-title">Commenti più apprezzati</h2>
+
+                <p class="small-note">
+                    I commenti sono ordinati dal numero più alto di like
+                    al più basso. Il numero di like non indica necessariamente
+                    quanto un'opinione sia condivisa dall'intero pubblico.
+                </p>
+
+                <div id="commentsList"></div>
+            </section>
+
+        </div>
+
+    </main>
+
+    <script>
+        let currentAnalysis = "";
+
+        function extractSummary(analysis) {
+            const marker = /1\.\s*OPINIONE GENERALE/i;
+            const match = marker.exec(analysis);
+
+            if (match) {
+                return {
+                    summary: analysis.slice(0, match.index).trim(),
+                    details: analysis.slice(match.index).trim()
+                };
+            }
+
+            return {
+                summary: analysis,
+                details: ""
+            };
+        }
+
+        function cleanSummary(text) {
+            return text
+                .replace(/^#+\s*/gm, "")
+                .replace(/\*\*/g, "")
+                .replace(/^SINTESI INIZIALE\s*/i, "")
+                .trim();
+        }
+
+
+function renderFormattedText(container, text) {
+    container.innerHTML = "";
+
+    const lines = text.split("\n");
+    let paragraph = [];
+    let list = null;
+
+    function cleanLine(line) {
+        return line
+            .replace(/^#{1,6}\s*/, "")
+            .replace(/\*\*(.*?)\*\*/g, "$1")
+            .replace(/\*(.*?)\*/g, "$1")
+            .replace(/__(.*?)__/g, "$1")
+            .replace(/_(.*?)_/g, "$1")
+            .replace(/`([^`]*)`/g, "$1")
+            .trim();
+    }
+
+    function addParagraph() {
+        if (paragraph.length) {
+            const p = document.createElement("p");
+            p.textContent = paragraph.join(" ");
+            container.appendChild(p);
+            paragraph = [];
+        }
+    }
+
+    function closeList() {
+        if (list) {
+            container.appendChild(list);
+            list = null;
+        }
+    }
+
+    lines.forEach(line => {
+        const trimmed = line.trim();
+
+        if (!trimmed) {
+            addParagraph();
+            closeList();
+            return;
+        }
+
+        const bullet = trimmed.match(/^[-•*]\s+(.+)/);
+
+        if (bullet) {
+            addParagraph();
+
+            if (!list) {
+                list = document.createElement("ul");
+            }
+
+            const li = document.createElement("li");
+            li.textContent = cleanLine(bullet[1]);
+            list.appendChild(li);
+            return;
+        }
+
+        const heading = trimmed.match(
+            /^(?:#{1,6}\s*)?(?:\d+\.\s*)?[A-ZÀ-Ü][A-ZÀ-Ü ,’'&-]{3,}:?$/
+        );
+
+        if (heading) {
+            addParagraph();
+            closeList();
+
+            const h3 = document.createElement("h3");
+            h3.textContent = cleanLine(trimmed);
+            container.appendChild(h3);
+            return;
+        }
+
+        closeList();
+        paragraph.push(cleanLine(trimmed));
+    });
+
+    addParagraph();
+    closeList();
+}
+
+
+        function showComments(comments) {
+            const commentsList = document.getElementById("commentsList");
+            commentsList.innerHTML = "";
+
+            const sortedComments = comments
+                .slice()
+                .sort((a, b) => (Number(b.likes) || 0) - (Number(a.likes) || 0))
+                .slice(0, 10);
+
+            if (sortedComments.length === 0) {
+                commentsList.textContent = "Nessun commento disponibile.";
+                return;
+            }
+
+            sortedComments.forEach((comment, index) => {
+                const card = document.createElement("article");
+                card.className = "comment-card";
+
+                const meta = document.createElement("div");
+                meta.className = "comment-meta";
+
+                const author = document.createElement("span");
+                author.textContent =
+                    (index + 1) + ". " +
+                    (comment.author || "Autore non disponibile") +
+                    (comment.isReply ? " · Risposta" : "");
+
+                const likes = document.createElement("span");
+                likes.className = "likes";
+                likes.textContent =
+                    (Number(comment.likes) || 0) + " like";
+
+                const text = document.createElement("div");
+                text.className = "comment-text";
+                text.textContent = comment.text || "";
+
+                meta.appendChild(author);
+                meta.appendChild(likes);
+                card.appendChild(meta);
+                card.appendChild(text);
+
+                commentsList.appendChild(card);
+            });
+        }
+
+        async function analyzeVideo() {
+            const url = document.getElementById("videoUrl").value.trim();
+            const status = document.getElementById("status");
+            const button = document.getElementById("analyzeButton");
+            const result = document.getElementById("result");
+
+            if (!url) {
+                status.textContent = "Inserisci il link di un video YouTube.";
+                return;
+            }
+
+            stopAnalysis();
+
+            button.disabled = true;
+            button.textContent = "Analisi in corso...";
+            status.textContent = "Sto recuperando i commenti...";
+            result.classList.add("hidden");
+
+            try {
+                const commentsResponse = await fetch("/api/comments", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({ url: url })
+                });
+
+                const data = await commentsResponse.json();
+
+                if (!commentsResponse.ok) {
+                    throw new Error(
+                        data.error || "Errore nel recupero dei commenti."
+                    );
+                }
+
+                if (!data.comments || data.comments.length === 0) {
+                    throw new Error(
+                        "Non sono stati trovati commenti accessibili per questo video."
+                    );
+                }
+
+                const commentsForAnalysis = data.comments.slice(0, 100);
+
+                status.textContent =
+                    "Recuperati " + data.comments.length +
+                    " commenti. Gemini sta analizzando " +
+                    commentsForAnalysis.length + " commenti...";
+
+                const analysisResponse = await fetch("/api/analyze", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        comments: commentsForAnalysis
+                    })
+                });
+
+                const analysisData = await analysisResponse.json();
+
+                if (!analysisResponse.ok) {
+                    throw new Error(
+                        analysisData.error || "Errore durante l'analisi AI."
+                    );
+                }
+
+                currentAnalysis = analysisData.analysis;
+
+                const parts = extractSummary(currentAnalysis);
+
+                const summaryElement = document.getElementById("summary");
+                summaryElement.innerHTML = "";
+
+                const summaryTitle = document.createElement("h3");
+                summaryTitle.textContent = "Sintesi iniziale";
+
+                const summaryText = document.createElement("div");
+                summaryText.className = "analysis-text";
+renderFormattedText(summaryText, cleanSummary(parts.summary));
+                summaryElement.appendChild(summaryTitle);
+                summaryElement.appendChild(summaryText);
+
+                const detailsElement =
+                    document.getElementById("detailedAnalysis");
+
+                renderFormattedText(
+    detailsElement,
+    parts.details || "Analisi dettagliata non disponibile."
+);
+
+                document.getElementById("analysisCount").textContent =
+                    "Commenti analizzati: " +
+                    (analysisData.commentsAnalyzed || commentsForAnalysis.length);
+
+                showComments(commentsForAnalysis);
+
+                result.classList.remove("hidden");
+
+                status.textContent =
+                    "Analisi completata. Sono stati analizzati " +
+                    (analysisData.commentsAnalyzed || commentsForAnalysis.length) +
+                    " commenti.";
+
+            } catch (error) {
+                status.textContent = "Si è verificato un errore: " + error.message;
+            } finally {
+                button.disabled = false;
+                button.textContent = "Analizza i commenti";
+            }
+        }
+
+        function listenAnalysis() {
+            if (!currentAnalysis) {
+                return;
+            }
+
+            if (!("speechSynthesis" in window)) {
+                document.getElementById("status").textContent =
+                    "La lettura vocale non è supportata da questo browser.";
+                return;
+            }
+
+            stopAnalysis();
+
+            const utterance = new SpeechSynthesisUtterance(currentAnalysis);
+            utterance.lang = "it-IT";
+            utterance.rate = 1;
+            utterance.pitch = 1;
+
+            window.speechSynthesis.speak(utterance);
+        }
+
+        function stopAnalysis() {
+            if ("speechSynthesis" in window) {
+                window.speechSynthesis.cancel();
+            }
+        }
+    </script>
+</body>
+</html>
