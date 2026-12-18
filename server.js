@@ -47,6 +47,8 @@ const API_KEY = process.env.YOUTUBE_API_KEY;
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const PORT = process.env.PORT || 3000;
 const MAX_COMMENTS_FOR_ANALYSIS =100;
+const REPLY_FETCH_CONCURRENCY = 5;
+const GEMINI_REQUEST_TIMEOUT_MS = 180000;
 function getVideoId(url) {
     try {
         const parsed = new URL(url);
@@ -101,6 +103,7 @@ app.get("/api/status", (req, res) => {
 });
 
 app.post("/api/comments", commentsLimiter, async (req, res) => {
+    const startedAt = Date.now();
     try {
         if (!API_KEY) {
             return res.status(500).json({
@@ -137,58 +140,59 @@ app.post("/api/comments", commentsLimiter, async (req, res) => {
                 params
             );
 
-            for (const thread of data.items || []) {
-                const topComment = thread.snippet.topLevelComment;
-                const snippet = topComment.snippet;
+            const threads = data.items || [];
+            for (let index = 0; index < threads.length; index += REPLY_FETCH_CONCURRENCY) {
+                const batch = threads.slice(index, index + REPLY_FETCH_CONCURRENCY);
+                const batchComments = await Promise.all(batch.map(async (thread) => {
+                    const topComment = thread.snippet.topLevelComment;
+                    const snippet = topComment.snippet;
+                    const threadComments = [{
+                        author: snippet.authorDisplayName,
+                        text: snippet.textDisplay,
+                        likes: snippet.likeCount,
+                        date: snippet.publishedAt,
+                        isReply: false
+                    }];
 
-                comments.push({
-                    author: snippet.authorDisplayName,
-                    text: snippet.textDisplay,
-                    likes: snippet.likeCount,
-                    date: snippet.publishedAt,
-                    isReply: false
-                });
+                    const totalReplies = thread.snippet.totalReplyCount || 0;
+                    let replies = thread.replies?.comments || [];
 
-                const totalReplies = thread.snippet.totalReplyCount || 0;
-                let replies = thread.replies?.comments || [];
+                    // Recupera tutte le risposte non incluse nella risposta iniziale.
+                    if (replies.length < totalReplies) {
+                        replies = [];
+                        let replyToken = null;
 
-                // Recupera tutte le risposte, anche quelle
-                // non incluse nella risposta iniziale di YouTube
-                if (replies.length < totalReplies) {
-                    replies = [];
-                    let replyToken = null;
+                        do {
+                            const replyParams = {
+                                part: "snippet",
+                                parentId: topComment.id,
+                                maxResults: 100
+                            };
 
-                    do {
-                        const replyParams = {
-                            part: "snippet",
-                            parentId: topComment.id,
-                            maxResults: 100
-                        };
+                            if (replyToken) {
+                                replyParams.pageToken = replyToken;
+                            }
 
-                        if (replyToken) {
-                            replyParams.pageToken = replyToken;
-                        }
+                            const replyData = await youtubeRequest("comments", replyParams);
+                            replies.push(...(replyData.items || []));
+                            replyToken = replyData.nextPageToken || null;
+                        } while (replyToken);
+                    }
 
-                        const replyData = await youtubeRequest(
-                            "comments",
-                            replyParams
-                        );
+                    for (const reply of replies) {
+                        threadComments.push({
+                            author: reply.snippet.authorDisplayName,
+                            text: reply.snippet.textDisplay,
+                            likes: reply.snippet.likeCount,
+                            date: reply.snippet.publishedAt,
+                            isReply: true
+                        });
+                    }
 
-                        replies.push(...(replyData.items || []));
-                        replyToken = replyData.nextPageToken || null;
+                    return threadComments;
+                }));
 
-                    } while (replyToken);
-                }
-
-                for (const reply of replies) {
-                    comments.push({
-                        author: reply.snippet.authorDisplayName,
-                        text: reply.snippet.textDisplay,
-                        likes: reply.snippet.likeCount,
-                        date: reply.snippet.publishedAt,
-                        isReply: true
-                    });
-                }
+                comments.push(...batchComments.flat());
             }
 
             pageToken = data.nextPageToken || null;
@@ -199,6 +203,7 @@ app.post("/api/comments", commentsLimiter, async (req, res) => {
             success: true,
             videoId,
             totalComments: comments.length,
+            elapsedMs: Date.now() - startedAt,
             comments
         });
 
@@ -262,6 +267,7 @@ app.get("/api/gemini-test", testLimiter, async (req, res) => {
     }
 });
 app.post("/api/analyze", analysisLimiter, async (req, res) => {
+    const startedAt = Date.now();
     try {
         if (!GEMINI_API_KEY) {
             return res.status(500).json({
@@ -306,6 +312,7 @@ SENTIMENT
 Valuta il tono generale: positivo, negativo, neutro o misto.
 Fornisci una stima percentuale dei commenti positivi, negativi e neutri, considerando soltanto quelli classificabili.
 Le percentuali devono totalizzare 100%.
+Riporta le percentuali in una riga con questo formato esatto: Positivi: X%; Negativi: Y%; Neutri: Z%.
 Se non ci sono elementi sufficienti per una stima attendibile, dichiaralo.
 Spiega le ragioni del sentiment.
 TEMI RICORRENTI
@@ -350,6 +357,7 @@ ${commentsText}
                     "Content-Type": "application/json",
                     "x-goog-api-key": GEMINI_API_KEY
                 },
+                signal: AbortSignal.timeout(GEMINI_REQUEST_TIMEOUT_MS),
                 body: JSON.stringify({
                     contents: [{
                         parts: [{
@@ -379,14 +387,19 @@ ${commentsText}
         res.json({
             success: true,
             commentsAnalyzed: selectedComments.length,
+            elapsedMs: Date.now() - startedAt,
             analysis
         });
 
     } catch (error) {
-        console.error("Errore analisi:", error.message);
+        const timedOut = error.name === "TimeoutError";
+        const message = timedOut
+            ? "Gemini non ha risposto entro 3 minuti. Potrebbe essere sovraccarico: riprova più tardi."
+            : error.message;
+        console.error("Errore analisi:", message);
 
-        res.status(500).json({
-            error: error.message
+        res.status(timedOut ? 504 : 500).json({
+            error: message
         });
     }
 });
