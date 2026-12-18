@@ -33,6 +33,23 @@
             letter-spacing: -0.8px;
         }
 
+        .brand-title {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .brand-mark {
+            display: block;
+            width: 48px;
+            height: 48px;
+            flex: 0 0 auto;
+        }
+
+        .brand-title span {
+            line-height: 1.15;
+        }
+
         .subtitle {
             margin: 0 0 26px;
             color: #6b7280;
@@ -121,13 +138,116 @@
         }
 
         .analysis-section {
-            margin-top: 24px;
+            margin: 14px 0 0;
+            padding: 16px;
+            border: 1px solid #e5e7eb;
+            border-radius: 10px;
+            background: #f9fafb;
         }
 
         .analysis-section h3 {
             font-size: 17px;
-            margin-bottom: 8px;
+            margin: 0 0 10px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid #e5e7eb;
+            color: #111827;
         }
+
+        .analysis-text > p {
+            margin: 0 0 12px;
+        }
+
+        .analysis-text > p:last-child {
+            margin-bottom: 0;
+        }
+
+        .analysis-section ul {
+            margin: 0;
+            padding-left: 20px;
+        }
+
+        .visual-overview {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+            gap: 14px;
+            margin: 0 0 22px;
+        }
+
+        .visual-card {
+            border: 1px solid #e5e7eb;
+            border-radius: 12px;
+            padding: 16px;
+            background: #fff;
+        }
+
+        .visual-card h3 {
+            margin: 0 0 12px;
+            font-size: 16px;
+        }
+
+        .opinion-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            border-radius: 999px;
+            padding: 6px 11px;
+            background: #f3f4f6;
+            color: #374151;
+            font-size: 14px;
+            font-weight: 700;
+        }
+
+        .opinion-badge::before {
+            content: "";
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background: #6b7280;
+        }
+
+        .opinion-badge.positive { background: #ecfdf5; color: #047857; }
+        .opinion-badge.positive::before { background: #10b981; }
+        .opinion-badge.negative { background: #fef2f2; color: #b91c1c; }
+        .opinion-badge.negative::before { background: #ef4444; }
+        .opinion-badge.neutral { background: #eff6ff; color: #1d4ed8; }
+        .opinion-badge.neutral::before { background: #3b82f6; }
+        .opinion-badge.mixed { background: #fff7ed; color: #c2410c; }
+        .opinion-badge.mixed::before { background: #f97316; }
+
+        .sentiment-bar {
+            display: flex;
+            width: 100%;
+            height: 14px;
+            overflow: hidden;
+            border-radius: 999px;
+            margin: 15px 0 12px;
+            background: #e5e7eb;
+        }
+
+        .sentiment-bar span { height: 100%; }
+        .sentiment-positive { background: #10b981; }
+        .sentiment-negative { background: #ef4444; }
+        .sentiment-neutral { background: #60a5fa; }
+
+        .sentiment-legend {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 8px;
+            font-size: 12px;
+            color: #4b5563;
+        }
+
+        .sentiment-legend span { display: flex; align-items: center; gap: 5px; }
+        .legend-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; }
+
+        .theme-list { display: grid; gap: 12px; }
+        .theme-item { font-size: 13px; }
+        .theme-label { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+        .theme-label strong { color: #374151; }
+        .theme-rank { color: #6b7280; white-space: nowrap; }
+        .theme-track { height: 7px; background: #e5e7eb; border-radius: 999px; overflow: hidden; }
+        .theme-fill { height: 100%; background: #6366f1; border-radius: 999px; }
+        .theme-description { margin: 5px 0 0; color: #6b7280; line-height: 1.45; }
 
         .comment-card {
             border: 1px solid #e5e7eb;
@@ -180,6 +300,11 @@
             h1 {
                 font-size: 26px;
             }
+
+            .brand-mark {
+                width: 44px;
+                height: 44px;
+            }
         }
     </style>
 </head>
@@ -187,7 +312,10 @@
 <body>
     <main class="container">
 
-        <h1>YouTube Insight</h1>
+        <h1 class="brand-title">
+            <img class="brand-mark" src="/logo-option-2-icon.svg" alt="" aria-hidden="true">
+            <span>YouTube Insight</span>
+        </h1>
         <p class="subtitle">
             Analizza le opinioni del pubblico attraverso i commenti di YouTube.
         </p>
@@ -214,12 +342,14 @@
             <section class="panel">
                 <h2 class="section-title">Analisi del pubblico</h2>
 
+                <div id="visualOverview" class="visual-overview" aria-label="Riepilogo grafico dell'analisi"></div>
+
                 <div id="summary" class="summary-box">
                 </div>
 
                 <div style="margin-bottom: 18px;">
                     <button class="secondary" onclick="listenAnalysis()">
-                        Ascolta analisi
+                        Ascolta sintesi
                     </button>
 
                     <button class="secondary" onclick="stopAnalysis()">
@@ -250,9 +380,17 @@
 
     <script>
         let currentAnalysis = "";
+        let currentSummary = "";
+
+        function formatElapsedTime(milliseconds) {
+            const totalSeconds = Math.max(0, Math.round(milliseconds / 1000));
+            const minutes = Math.floor(totalSeconds / 60);
+            const seconds = totalSeconds % 60;
+            return minutes ? `${minutes} min ${seconds} s` : `${seconds} s`;
+        }
 
         function extractSummary(analysis) {
-            const marker = /1\.\s*OPINIONE GENERALE/i;
+            const marker = /^[\t ]*(?:#{1,6}[\t ]*)?(?:\d+[.)][\t ]*)?(?:OPINIONE GENERALE|SENTIMENT|TEMI RICORRENTI|COSA PIACE|CRITICHE E ASPETTI NEGATIVI|POLEMICHE, IRONIA E SARCASMO|CONCLUSIONE)[\t ]*:?[\t ]*$/im;
             const match = marker.exec(analysis);
 
             if (match) {
@@ -276,6 +414,203 @@
                 .trim();
         }
 
+        const analysisHeadings = [
+            "OPINIONE GENERALE",
+            "SENTIMENT",
+            "TEMI RICORRENTI",
+            "COSA PIACE",
+            "CRITICHE E ASPETTI NEGATIVI",
+            "POLEMICHE, IRONIA E SARCASMO",
+            "CONCLUSIONE"
+        ];
+
+        function extractAnalysisSection(analysis, title) {
+            const headingPattern = (heading) => new RegExp(
+                "(?:^|\\n)\\s*(?:\\d+\\.\\s*)?" +
+                heading +
+                "\\s*:?[ \\t]*(?:\\n|$)",
+                "i"
+            );
+            const startMatch = headingPattern(title).exec(analysis);
+
+            if (!startMatch) return "";
+
+            const start = startMatch.index + startMatch[0].length;
+            let end = analysis.length;
+
+            analysisHeadings.forEach((heading) => {
+                if (heading === title) return;
+                const match = headingPattern(heading).exec(analysis.slice(start));
+                if (match) end = Math.min(end, start + match.index);
+            });
+
+            return analysis.slice(start, end).trim();
+        }
+
+        function parseSentimentPercentages(analysis) {
+            const section = extractAnalysisSection(analysis, "SENTIMENT");
+            const values = { positive: null, negative: null, neutral: null };
+            const categories = [
+                ["positive", /positiv[oi]\b|favorevol[ei]\b/i],
+                ["negative", /negativ[oi]\b|sfavorevol[ei]\b/i],
+                ["neutral", /neutr[oi]\b/i]
+            ];
+            const matches = [...section.matchAll(/(\d{1,3}(?:[.,]\d+)?)\s*%/g)];
+
+            matches.forEach((match) => {
+                const before = section.slice(Math.max(0, match.index - 48), match.index);
+                const after = section.slice(match.index + match[0].length, match.index + match[0].length + 48);
+                const leftBoundary = Math.max(before.lastIndexOf(","), before.lastIndexOf(";"), before.lastIndexOf("\n"));
+                const rightBoundaries = [after.indexOf(","), after.indexOf(";"), after.indexOf("\n")].filter((index) => index >= 0);
+                const beforeSegment = before.slice(leftBoundary + 1);
+                const afterSegment = after.slice(0, rightBoundaries.length ? Math.min(...rightBoundaries) : after.length);
+
+                const number = Number(match[1].replace(",", "."));
+                let bestCategory = null;
+                categories.forEach(([key, pattern]) => {
+                    const leftMatches = [...beforeSegment.matchAll(new RegExp(pattern.source, "gi"))];
+                    const rightMatches = [...afterSegment.matchAll(new RegExp(pattern.source, "gi"))];
+                    if (leftMatches.length && !bestCategory) bestCategory = key;
+                    if (!bestCategory && rightMatches.length) bestCategory = key;
+                });
+
+                if (bestCategory && number <= 100) {
+                    values[bestCategory] = number;
+                }
+            });
+
+            const total = Object.values(values).reduce((sum, value) => sum + (value ?? 0), 0);
+            if (Object.values(values).some((value) => value === null) || Math.abs(total - 100) > 2) {
+                return null;
+            }
+            return values;
+        }
+
+        function getThemeHighlights(analysis) {
+            const section = extractAnalysisSection(analysis, "TEMI RICORRENTI");
+            if (!section) return [];
+
+            return section
+                .split(/\n+/)
+                .flatMap((line) => line
+                    .replace(/^\s*(?:[-•*]|\d+[.)])\s*/, "")
+                    .split(/(?<=[.!?])\s+(?=[A-ZÀ-Ü])|;\s*/))
+                .map((line) => line.trim())
+                .filter(Boolean)
+                .slice(0, 4);
+        }
+
+        function renderVisualOverview(analysis) {
+            const container = document.getElementById("visualOverview");
+            container.replaceChildren();
+
+            const sentiment = parseSentimentPercentages(analysis);
+            const opinionCard = document.createElement("section");
+            opinionCard.className = "visual-card";
+            const opinionTitle = document.createElement("h3");
+            opinionTitle.textContent = "Opinione complessiva";
+            opinionCard.appendChild(opinionTitle);
+
+            if (sentiment) {
+                const entries = [
+                    ["positive", "Positivi", sentiment.positive],
+                    ["negative", "Negativi", sentiment.negative],
+                    ["neutral", "Neutri", sentiment.neutral]
+                ];
+                const leading = entries.reduce((best, item) => item[2] > best[2] ? item : best);
+                const opinionLabels = { positive: "positiva", negative: "negativa", neutral: "neutra" };
+                const label = leading[2] >= 50
+                    ? "Prevalenza " + opinionLabels[leading[0]]
+                    : "Sentiment misto";
+                const badge = document.createElement("span");
+                badge.className = "opinion-badge " + (leading[2] >= 50 ? leading[0] : "mixed");
+                badge.textContent = label;
+                opinionCard.appendChild(badge);
+
+                const bar = document.createElement("div");
+                bar.className = "sentiment-bar";
+                bar.setAttribute("role", "img");
+                bar.setAttribute("aria-label", entries.map((item) => item[1] + " " + item[2] + "%").join(", "));
+                entries.forEach(([key, , value]) => {
+                    const segment = document.createElement("span");
+                    segment.className = "sentiment-" + key;
+                    segment.style.width = value + "%";
+                    bar.appendChild(segment);
+                });
+                opinionCard.appendChild(bar);
+
+                const legend = document.createElement("div");
+                legend.className = "sentiment-legend";
+                entries.forEach(([key, labelText, value]) => {
+                    const item = document.createElement("span");
+                    const dot = document.createElement("i");
+                    dot.className = "legend-dot sentiment-" + key;
+                    const text = document.createElement("span");
+                    text.textContent = labelText + " " + value + "%";
+                    item.append(dot, text);
+                    legend.appendChild(item);
+                });
+                opinionCard.appendChild(legend);
+                const note = document.createElement("p");
+                note.className = "small-note";
+                note.textContent = "Percentuali stimate dall'analisi AI sui commenti esaminati.";
+                opinionCard.appendChild(note);
+            } else {
+                const note = document.createElement("p");
+                note.className = "small-note";
+                note.textContent = "La risposta non contiene percentuali complete e coerenti per tutte e tre le categorie; il grafico non viene stimato.";
+                opinionCard.appendChild(note);
+            }
+
+            const themesCard = document.createElement("section");
+            themesCard.className = "visual-card";
+            const themesTitle = document.createElement("h3");
+            themesTitle.textContent = "Highlights dei temi";
+            themesCard.appendChild(themesTitle);
+            const themes = getThemeHighlights(analysis);
+
+            if (themes.length) {
+                const list = document.createElement("div");
+                list.className = "theme-list";
+                themes.forEach((theme, index) => {
+                    const item = document.createElement("div");
+                    item.className = "theme-item";
+                    const label = document.createElement("div");
+                    label.className = "theme-label";
+                    const title = document.createElement("strong");
+                    title.textContent = "Tema " + (index + 1);
+                    const rank = document.createElement("span");
+                    rank.className = "theme-rank";
+                    rank.textContent = index === 0 ? "Più ricorrente" : "In ordine di ricorrenza";
+                    label.append(title, rank);
+                    const track = document.createElement("div");
+                    track.className = "theme-track";
+                    track.setAttribute("aria-hidden", "true");
+                    const fill = document.createElement("div");
+                    fill.className = "theme-fill";
+                    fill.style.width = Math.max(28, 100 - index * 18) + "%";
+                    track.appendChild(fill);
+                    const description = document.createElement("p");
+                    description.className = "theme-description";
+                    description.textContent = theme;
+                    item.append(label, track, description);
+                    list.appendChild(item);
+                });
+                themesCard.appendChild(list);
+                const note = document.createElement("p");
+                note.className = "small-note";
+                note.textContent = "Ordine qualitativo riportato nell'analisi, non conteggio dei commenti.";
+                themesCard.appendChild(note);
+            } else {
+                const note = document.createElement("p");
+                note.className = "small-note";
+                note.textContent = "Highlights non disponibili nel formato restituito dall'analisi.";
+                themesCard.appendChild(note);
+            }
+
+            container.append(opinionCard, themesCard);
+        }
+
 
 function renderFormattedText(container, text) {
     container.innerHTML = "";
@@ -283,6 +618,7 @@ function renderFormattedText(container, text) {
     const lines = text.split("\n");
     let paragraph = [];
     let list = null;
+    let currentBlock = container;
 
     function cleanLine(line) {
         return line
@@ -299,14 +635,14 @@ function renderFormattedText(container, text) {
         if (paragraph.length) {
             const p = document.createElement("p");
             p.textContent = paragraph.join(" ");
-            container.appendChild(p);
+            currentBlock.appendChild(p);
             paragraph = [];
         }
     }
 
     function closeList() {
         if (list) {
-            container.appendChild(list);
+            currentBlock.appendChild(list);
             list = null;
         }
     }
@@ -345,7 +681,10 @@ function renderFormattedText(container, text) {
 
             const h3 = document.createElement("h3");
             h3.textContent = cleanLine(trimmed);
-            container.appendChild(h3);
+            currentBlock = document.createElement("section");
+            currentBlock.className = "analysis-section";
+            currentBlock.appendChild(h3);
+            container.appendChild(currentBlock);
             return;
         }
 
@@ -415,6 +754,7 @@ function renderFormattedText(container, text) {
             }
 
             stopAnalysis();
+            currentSummary = "";
 
             button.disabled = true;
             button.textContent = "Analisi in corso...";
@@ -422,13 +762,23 @@ function renderFormattedText(container, text) {
             result.classList.add("hidden");
 
             try {
-                const commentsResponse = await fetch("/api/comments", {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json"
-                    },
-                    body: JSON.stringify({ url: url })
-                });
+                const commentsStartedAt = Date.now();
+                const commentsTimer = setInterval(() => {
+                    status.textContent = "Sto recuperando i commenti da YouTube... (" +
+                        formatElapsedTime(Date.now() - commentsStartedAt) + ")";
+                }, 1000);
+                let commentsResponse;
+                try {
+                    commentsResponse = await fetch("/api/comments", {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json"
+                        },
+                        body: JSON.stringify({ url: url })
+                    });
+                } finally {
+                    clearInterval(commentsTimer);
+                }
 
                 const data = await commentsResponse.json();
 
@@ -444,22 +794,50 @@ function renderFormattedText(container, text) {
                     );
                 }
 
-                const commentsForAnalysis = data.comments.slice(0, 100);
+                const commentsForAnalysis = data.comments
+                    .map((comment, index) => ({
+                        comment,
+                        index,
+                        timestamp: Date.parse(comment.date)
+                    }))
+                    .sort((a, b) => {
+                        const aTime = Number.isFinite(a.timestamp) ? a.timestamp : Infinity;
+                        const bTime = Number.isFinite(b.timestamp) ? b.timestamp : Infinity;
+                        return aTime - bTime || a.index - b.index;
+                    })
+                    .slice(0, 100)
+                    .map(({ comment }) => comment);
+
+                const selectedCommentsLabel = commentsForAnalysis.length === 100
+                    ? "i primi 100 commenti disponibili"
+                    : `tutti i ${commentsForAnalysis.length} commenti disponibili`;
 
                 status.textContent =
-                    "Recuperati " + data.comments.length +
-                    " commenti. Gemini sta analizzando " +
-                    commentsForAnalysis.length + " commenti...";
+                    "Recuperati " + data.comments.length + " commenti da YouTube in " +
+                    formatElapsedTime(data.elapsedMs || Date.now() - commentsStartedAt) +
+                    ". Gemini sta analizzando " +
+                    selectedCommentsLabel + " in ordine cronologico, dal più vecchio...";
 
-                const analysisResponse = await fetch("/api/analyze", {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json"
-                    },
-                    body: JSON.stringify({
-                        comments: commentsForAnalysis
-                    })
-                });
+                const analysisStartedAt = Date.now();
+                const analysisTimer = setInterval(() => {
+                    status.textContent = "Gemini sta analizzando " + selectedCommentsLabel +
+                        " in ordine cronologico, dal più vecchio... (" +
+                        formatElapsedTime(Date.now() - analysisStartedAt) + ")";
+                }, 1000);
+                let analysisResponse;
+                try {
+                    analysisResponse = await fetch("/api/analyze", {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json"
+                        },
+                        body: JSON.stringify({
+                            comments: commentsForAnalysis
+                        })
+                    });
+                } finally {
+                    clearInterval(analysisTimer);
+                }
 
                 const analysisData = await analysisResponse.json();
 
@@ -470,8 +848,10 @@ function renderFormattedText(container, text) {
                 }
 
                 currentAnalysis = analysisData.analysis;
+                renderVisualOverview(currentAnalysis);
 
                 const parts = extractSummary(currentAnalysis);
+                currentSummary = cleanSummary(parts.summary);
 
                 const summaryElement = document.getElementById("summary");
                 summaryElement.innerHTML = "";
@@ -481,7 +861,7 @@ function renderFormattedText(container, text) {
 
                 const summaryText = document.createElement("div");
                 summaryText.className = "analysis-text";
-renderFormattedText(summaryText, cleanSummary(parts.summary));
+renderFormattedText(summaryText, currentSummary);
                 summaryElement.appendChild(summaryTitle);
                 summaryElement.appendChild(summaryText);
 
@@ -493,18 +873,23 @@ renderFormattedText(summaryText, cleanSummary(parts.summary));
     parts.details || "Analisi dettagliata non disponibile."
 );
 
+                const commentsAnalyzed =
+                    analysisData.commentsAnalyzed || commentsForAnalysis.length;
+                const analyzedCommentsLabel = commentsAnalyzed === 100
+                    ? "i primi 100 commenti disponibili"
+                    : `tutti i ${commentsAnalyzed} commenti disponibili`;
+
                 document.getElementById("analysisCount").textContent =
-                    "Commenti analizzati: " +
-                    (analysisData.commentsAnalyzed || commentsForAnalysis.length);
+                    `Commenti analizzati: ${commentsAnalyzed} — ${analyzedCommentsLabel}, in ordine cronologico dal più vecchio.`;
 
                 showComments(commentsForAnalysis);
 
                 result.classList.remove("hidden");
 
                 status.textContent =
-                    "Analisi completata. Sono stati analizzati " +
-                    (analysisData.commentsAnalyzed || commentsForAnalysis.length) +
-                    " commenti.";
+                    `Analisi completata in ${formatElapsedTime(Date.now() - commentsStartedAt)}. ` +
+                    `Sono stati analizzati ${analyzedCommentsLabel}, in ordine cronologico dal più vecchio. ` +
+                    `Recupero YouTube: ${formatElapsedTime(data.elapsedMs || 0)}; Gemini: ${formatElapsedTime(analysisData.elapsedMs || 0)}.`;
 
             } catch (error) {
                 status.textContent = "Si è verificato un errore: " + error.message;
@@ -515,7 +900,7 @@ renderFormattedText(summaryText, cleanSummary(parts.summary));
         }
 
         function listenAnalysis() {
-            if (!currentAnalysis) {
+            if (!currentSummary) {
                 return;
             }
 
@@ -527,7 +912,7 @@ renderFormattedText(summaryText, cleanSummary(parts.summary));
 
             stopAnalysis();
 
-            const utterance = new SpeechSynthesisUtterance(currentAnalysis);
+            const utterance = new SpeechSynthesisUtterance(currentSummary);
             utterance.lang = "it-IT";
             utterance.rate = 1;
             utterance.pitch = 1;
