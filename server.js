@@ -119,6 +119,12 @@ app.post("/api/comments", commentsLimiter, async (req, res) => {
             });
         }
 
+        // Recupera i dettagli del video mentre vengono caricati i commenti.
+        const videoDetailsPromise = youtubeRequest("videos", {
+            part: "snippet",
+            id: videoId
+        });
+
         let comments = [];
         let pageToken = null;
 
@@ -199,9 +205,19 @@ app.post("/api/comments", commentsLimiter, async (req, res) => {
 
         } while (pageToken);
 
+        const videoDetails = await videoDetailsPromise;
+        const videoSnippet = videoDetails.items?.[0]?.snippet;
+
         res.json({
             success: true,
             videoId,
+            video: videoSnippet ? {
+                title: videoSnippet.title,
+                author: videoSnippet.channelTitle,
+                thumbnail: videoSnippet.thumbnails?.medium?.url ||
+                    videoSnippet.thumbnails?.default?.url ||
+                    videoSnippet.thumbnails?.high?.url || null
+            } : null,
             totalComments: comments.length,
             elapsedMs: Date.now() - startedAt,
             comments
