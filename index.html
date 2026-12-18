@@ -118,6 +118,49 @@
             letter-spacing: -0.3px;
         }
 
+        .video-card {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+
+        .video-thumbnail {
+            display: block;
+            width: 144px;
+            aspect-ratio: 16 / 9;
+            flex: 0 0 auto;
+            object-fit: cover;
+            border-radius: 9px;
+            background: #e5e7eb;
+        }
+
+        .video-details {
+            min-width: 0;
+        }
+
+        .video-author {
+            margin: 0 0 4px;
+            color: #6b7280;
+            font-size: 14px;
+        }
+
+        .video-title {
+            margin: 0;
+            font-size: 17px;
+            line-height: 1.35;
+            overflow-wrap: anywhere;
+        }
+
+        @media (max-width: 480px) {
+            .video-thumbnail {
+                width: 112px;
+            }
+
+            .video-card {
+                gap: 12px;
+            }
+        }
+
         .summary-box {
             background: #eff6ff;
             border-left: 4px solid #2563eb;
@@ -313,7 +356,7 @@
     <main class="container">
 
         <h1 class="brand-title">
-            <img class="brand-mark" src="/logo-option-2-icon.svg" alt="" aria-hidden="true">
+            <img class="brand-mark" src="logo-option-2-icon.svg" alt="" aria-hidden="true">
             <span>YouTube Insight</span>
         </h1>
         <p class="subtitle">
@@ -338,6 +381,14 @@
         </section>
 
         <div id="result" class="hidden">
+
+            <section id="videoCard" class="panel video-card" aria-label="Video analizzato">
+                <img id="videoThumbnail" class="video-thumbnail" alt="Miniatura del video">
+                <div class="video-details">
+                    <p id="videoAuthor" class="video-author"></p>
+                    <h2 id="videoTitle" class="video-title"></h2>
+                </div>
+            </section>
 
             <section class="panel">
                 <h2 class="section-title">Analisi del pubblico</h2>
@@ -794,6 +845,8 @@ function renderFormattedText(container, text) {
                     );
                 }
 
+                renderVideoCard(data.video);
+
                 const commentsForAnalysis = data.comments
                     .map((comment, index) => ({
                         comment,
@@ -897,6 +950,26 @@ renderFormattedText(summaryText, currentSummary);
                 button.disabled = false;
                 button.textContent = "Analizza i commenti";
             }
+        }
+
+        function renderVideoCard(video) {
+            const card = document.getElementById("videoCard");
+            const author = document.getElementById("videoAuthor");
+            const title = document.getElementById("videoTitle");
+            const thumbnail = document.getElementById("videoThumbnail");
+
+            author.textContent = video?.author || "Autore non disponibile";
+            title.textContent = video?.title || "Titolo non disponibile";
+
+            if (video?.thumbnail) {
+                thumbnail.src = video.thumbnail;
+                thumbnail.hidden = false;
+            } else {
+                thumbnail.removeAttribute("src");
+                thumbnail.hidden = true;
+            }
+
+            card.classList.toggle("hidden", !video);
         }
 
         function listenAnalysis() {
