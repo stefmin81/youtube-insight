@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108" role="img" aria-labelledby="title">
+  <title id="title">Commenti con indicatori di sentiment</title>
+  <rect x="12" y="14" width="84" height="84" rx="27" fill="#eff6ff"/>
+  <path d="M31 33h46a12 12 0 0 1 12 12v20a12 12 0 0 1-12 12H54L39 88v-11h-8a12 12 0 0 1-12-12V45a12 12 0 0 1 12-12Z" fill="#fff" stroke="#2563eb" stroke-width="4" stroke-linejoin="round"/>
+  <circle cx="39" cy="55" r="5" fill="#10b981"/>
+  <circle cx="54" cy="55" r="5" fill="#60a5fa"/>
+  <circle cx="69" cy="55" r="5" fill="#f87171"/>
+  <path d="M35 67h38" stroke="#bfdbfe" stroke-width="4" stroke-linecap="round"/>
+</svg>
