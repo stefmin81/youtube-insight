@@ -59,7 +59,7 @@ app.use(express.static(__dirname));
 const API_KEY = process.env.YOUTUBE_API_KEY;
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const PORT = process.env.PORT || 3000;
-const MAX_COMMENTS_FOR_ANALYSIS =100;
+const MAX_COMMENTS_FOR_ANALYSIS = 300;
 const REPLY_FETCH_CONCURRENCY = 5;
 const GEMINI_REQUEST_TIMEOUT_MS = 180000;
 const JOB_STORE_PATH = process.env.ANALYSIS_JOBS_PATH ||
@@ -433,42 +433,30 @@ console.log("Commenti inviati a Gemini:", selectedComments.length);
         
 const prompt = `
 Sei un analista esperto di opinioni del pubblico su YouTube.
-Analizza i commenti forniti e scrivi un rapporto in italiano, approfondito, equilibrato e facile da leggere.
+Analizza i commenti forniti e scrivi un rapporto in italiano, sintetico, equilibrato e facile da leggere.
 STRUTTURA OBBLIGATORIA:
 SINTESI INIZIALE
-Scrivi una sintesi autonoma di 5-8 righe effettive.
-Deve spiegare cosa pensa complessivamente il pubblico, quali sono i temi principali e quali sono gli eventuali punti di consenso o disaccordo.
-Non limitarti a una frase introduttiva.
+Riassumi in 1-2 frasi il quadro complessivo e gli highlights principali.
 OPINIONE GENERALE
-Descrivi la percezione complessiva del pubblico, distinguendo gli orientamenti prevalenti dalle opinioni minoritarie.
+In 2-4 frasi descrivi cosa pensa la maggioranza. Cita le opinioni minoritarie quando sono ricorrenti o abbastanza consistenti da rappresentare una parte significativa del pubblico; non dare peso eccessivo a commenti isolati. Valuta il peso in base alla frequenza e alla rilevanza, non a una soglia fissa.
 SENTIMENT
-Valuta il tono generale: positivo, negativo, neutro o misto.
-Fornisci una stima percentuale dei commenti positivi, negativi e neutri, considerando soltanto quelli classificabili.
+Indica una stima percentuale di commenti positivi, negativi e neutri tra quelli classificabili.
 Le percentuali devono totalizzare 100%.
 Riporta le percentuali in una riga con questo formato esatto: Positivi: X%; Negativi: Y%; Neutri: Z%.
 Se non ci sono elementi sufficienti per una stima attendibile, dichiaralo.
-Spiega le ragioni del sentiment.
 TEMI RICORRENTI
-Individua i principali argomenti discussi e ordinali dal più ricorrente al meno ricorrente.
-Distingui i temi frequenti da quelli citati soltanto da pochi utenti.
-Non inventare frequenze o conteggi.
-COSA PIACE
-Descrivi gli aspetti del video maggiormente apprezzati, con esempi concreti quando disponibili.
-CRITICHE E ASPETTI NEGATIVI
-Descrivi le principali obiezioni e insoddisfazioni.
-Distingui le critiche ricorrenti da quelle isolate.
+Elenca al massimo 3 temi principali in modo telegrafico, senza inventare frequenze.
+APPREZZAMENTI
+In 1-2 frasi riassumi cosa apprezza il pubblico e indica la percentuale di commenti positivi sul totale dei commenti analizzati (denominatore: tutti i commenti analizzati).
+CRITICHE
+In 1-2 frasi riassumi le critiche ricorrenti e indica la percentuale di commenti negativi sul totale dei commenti analizzati (denominatore: tutti i commenti analizzati). Non amplificare osservazioni isolate.
 POLEMICHE, IRONIA E SARCASMO
-Evidenzia eventuali controversie, battute ironiche o sarcasmo.
-Descrivi le diverse posizioni senza prendere parte alla discussione.
-Non attribuire intenzioni quando non sono chiare.
-CONCLUSIONE
-Fornisci una valutazione complessiva dell'opinione del pubblico, distinguendo i dati osservabili dalle interpretazioni.
+Riporta solo gli eventuali highlights rilevanti, in massimo 1-2 frasi. Se non emergono, scrivi: Nessuna polemica, ironia o sarcasmo rilevante.
 REGOLE DI ACCURATEZZA:
 Usa un tono neutro e professionale.
-Scrivi in modo discorsivo, naturale e approfondito.
-Evita ripetizioni.
+Sii sintetico e preciso; evita di ripetere gli stessi elementi tra le sezioni.
 Non inventare informazioni.
-Non generalizzare il pensiero dell'intera community sulla base di pochi commenti.
+Non generalizzare il pensiero dell'intera community sulla base di pochi commenti. Distingui sempre una minoranza significativa da un'opinione isolata.
 Non confondere i like con il numero di persone che condividono un'opinione.
 Se un'informazione non è ricavabile dai commenti, dichiaralo.
 FORMATO:
