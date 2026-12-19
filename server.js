@@ -3,6 +3,9 @@ const express = require("express");
 const cors = require("cors");
 const dotenv = require("dotenv");
 const { rateLimit } = require("express-rate-limit");
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const crypto = require("node:crypto");
 
 dotenv.config();
 
@@ -49,6 +52,56 @@ const PORT = process.env.PORT || 3000;
 const MAX_COMMENTS_FOR_ANALYSIS =100;
 const REPLY_FETCH_CONCURRENCY = 5;
 const GEMINI_REQUEST_TIMEOUT_MS = 180000;
+const JOB_STORE_PATH = process.env.ANALYSIS_JOBS_PATH ||
+    path.join(__dirname, ".data", "analysis-jobs.json");
+const analysisJobs = new Map();
+let jobStoreWrite = Promise.resolve();
+let jobsReady;
+
+function saveAnalysisJobs() {
+    jobStoreWrite = jobStoreWrite.then(async () => {
+        const directory = path.dirname(JOB_STORE_PATH);
+        await fs.mkdir(directory, { recursive: true });
+        const temporaryPath = `${JOB_STORE_PATH}.tmp`;
+        await fs.writeFile(
+            temporaryPath,
+            JSON.stringify([...analysisJobs.values()]),
+            "utf8"
+        );
+        await fs.rename(temporaryPath, JOB_STORE_PATH);
+    });
+
+    return jobStoreWrite;
+}
+
+async function loadAnalysisJobs() {
+    try {
+        const savedJobs = JSON.parse(await fs.readFile(JOB_STORE_PATH, "utf8"));
+        const retentionCutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+
+        for (const job of savedJobs) {
+            if (Date.parse(job.updatedAt) < retentionCutoff) continue;
+            if (job.status === "running" || job.status === "queued") {
+                job.status = "queued";
+                job.stage = "queued";
+                job.updatedAt = new Date().toISOString();
+            }
+            analysisJobs.set(job.id, job);
+        }
+    } catch (error) {
+        if (error.code !== "ENOENT") {
+            console.error("Impossibile leggere i lavori salvati:", error.message);
+        }
+    }
+
+    for (const job of analysisJobs.values()) {
+        if (job.status === "queued") {
+            setImmediate(() => processAnalysisJob(job.id));
+        }
+    }
+}
+
+jobsReady = loadAnalysisJobs();
 function getVideoId(url) {
     try {
         const parsed = new URL(url);
@@ -102,133 +155,120 @@ app.get("/api/status", (req, res) => {
     });
 });
 
-app.post("/api/comments", commentsLimiter, async (req, res) => {
+async function fetchVideoComments(url) {
     const startedAt = Date.now();
+    if (!API_KEY) throw new Error("Chiave API YouTube non configurata.");
+
+    const videoId = getVideoId(url || "");
+    if (!videoId) throw new Error("Link YouTube non valido.");
+
+    // Recupera i dettagli del video mentre vengono caricati i commenti.
+    const videoDetailsPromise = youtubeRequest("videos", {
+        part: "snippet",
+        id: videoId
+    });
+
+    let comments = [];
+    let pageToken = null;
+
+    // Recupera tutti i commenti principali disponibili.
+    do {
+        const params = {
+            part: "snippet,replies",
+            videoId,
+            maxResults: 100,
+            order: "time"
+        };
+
+        if (pageToken) params.pageToken = pageToken;
+
+        const data = await youtubeRequest("commentThreads", params);
+        const threads = data.items || [];
+
+        for (let index = 0; index < threads.length; index += REPLY_FETCH_CONCURRENCY) {
+            const batch = threads.slice(index, index + REPLY_FETCH_CONCURRENCY);
+            const batchComments = await Promise.all(batch.map(async (thread) => {
+                const topComment = thread.snippet.topLevelComment;
+                const snippet = topComment.snippet;
+                const threadComments = [{
+                    author: snippet.authorDisplayName,
+                    text: snippet.textDisplay,
+                    likes: snippet.likeCount,
+                    date: snippet.publishedAt,
+                    isReply: false
+                }];
+
+                const totalReplies = thread.snippet.totalReplyCount || 0;
+                let replies = thread.replies?.comments || [];
+
+                // Recupera tutte le risposte non incluse nella risposta iniziale.
+                if (replies.length < totalReplies) {
+                    replies = [];
+                    let replyToken = null;
+
+                    do {
+                        const replyParams = {
+                            part: "snippet",
+                            parentId: topComment.id,
+                            maxResults: 100
+                        };
+
+                        if (replyToken) replyParams.pageToken = replyToken;
+
+                        const replyData = await youtubeRequest("comments", replyParams);
+                        replies.push(...(replyData.items || []));
+                        replyToken = replyData.nextPageToken || null;
+                    } while (replyToken);
+                }
+
+                for (const reply of replies) {
+                    threadComments.push({
+                        author: reply.snippet.authorDisplayName,
+                        text: reply.snippet.textDisplay,
+                        likes: reply.snippet.likeCount,
+                        date: reply.snippet.publishedAt,
+                        isReply: true
+                    });
+                }
+
+                return threadComments;
+            }));
+
+            comments.push(...batchComments.flat());
+        }
+
+        pageToken = data.nextPageToken || null;
+    } while (pageToken);
+
+    const videoDetails = await videoDetailsPromise;
+    const videoSnippet = videoDetails.items?.[0]?.snippet;
+
+    return {
+        videoId,
+        video: videoSnippet ? {
+            title: videoSnippet.title,
+            author: videoSnippet.channelTitle,
+            thumbnail: videoSnippet.thumbnails?.medium?.url ||
+                videoSnippet.thumbnails?.default?.url ||
+                videoSnippet.thumbnails?.high?.url || null
+        } : null,
+        totalComments: comments.length,
+        elapsedMs: Date.now() - startedAt,
+        comments
+    };
+}
+
+app.post("/api/comments", commentsLimiter, async (req, res) => {
     try {
-        if (!API_KEY) {
-            return res.status(500).json({
-                error: "Chiave API YouTube non configurata."
-            });
-        }
-
-        const videoId = getVideoId(req.body.url || "");
-
-        if (!videoId) {
-            return res.status(400).json({
-                error: "Link YouTube non valido."
-            });
-        }
-
-        // Recupera i dettagli del video mentre vengono caricati i commenti.
-        const videoDetailsPromise = youtubeRequest("videos", {
-            part: "snippet",
-            id: videoId
-        });
-
-        let comments = [];
-        let pageToken = null;
-
-        // Recupera tutti i commenti principali disponibili
-        do {
-            const params = {
-                part: "snippet,replies",
-                videoId,
-                maxResults: 100,
-                order: "time"
-            };
-
-            if (pageToken) {
-                params.pageToken = pageToken;
-            }
-
-            const data = await youtubeRequest(
-                "commentThreads",
-                params
-            );
-
-            const threads = data.items || [];
-            for (let index = 0; index < threads.length; index += REPLY_FETCH_CONCURRENCY) {
-                const batch = threads.slice(index, index + REPLY_FETCH_CONCURRENCY);
-                const batchComments = await Promise.all(batch.map(async (thread) => {
-                    const topComment = thread.snippet.topLevelComment;
-                    const snippet = topComment.snippet;
-                    const threadComments = [{
-                        author: snippet.authorDisplayName,
-                        text: snippet.textDisplay,
-                        likes: snippet.likeCount,
-                        date: snippet.publishedAt,
-                        isReply: false
-                    }];
-
-                    const totalReplies = thread.snippet.totalReplyCount || 0;
-                    let replies = thread.replies?.comments || [];
-
-                    // Recupera tutte le risposte non incluse nella risposta iniziale.
-                    if (replies.length < totalReplies) {
-                        replies = [];
-                        let replyToken = null;
-
-                        do {
-                            const replyParams = {
-                                part: "snippet",
-                                parentId: topComment.id,
-                                maxResults: 100
-                            };
-
-                            if (replyToken) {
-                                replyParams.pageToken = replyToken;
-                            }
-
-                            const replyData = await youtubeRequest("comments", replyParams);
-                            replies.push(...(replyData.items || []));
-                            replyToken = replyData.nextPageToken || null;
-                        } while (replyToken);
-                    }
-
-                    for (const reply of replies) {
-                        threadComments.push({
-                            author: reply.snippet.authorDisplayName,
-                            text: reply.snippet.textDisplay,
-                            likes: reply.snippet.likeCount,
-                            date: reply.snippet.publishedAt,
-                            isReply: true
-                        });
-                    }
-
-                    return threadComments;
-                }));
-
-                comments.push(...batchComments.flat());
-            }
-
-            pageToken = data.nextPageToken || null;
-
-        } while (pageToken);
-
-        const videoDetails = await videoDetailsPromise;
-        const videoSnippet = videoDetails.items?.[0]?.snippet;
-
+        const data = await fetchVideoComments(req.body.url || "");
         res.json({
             success: true,
-            videoId,
-            video: videoSnippet ? {
-                title: videoSnippet.title,
-                author: videoSnippet.channelTitle,
-                thumbnail: videoSnippet.thumbnails?.medium?.url ||
-                    videoSnippet.thumbnails?.default?.url ||
-                    videoSnippet.thumbnails?.high?.url || null
-            } : null,
-            totalComments: comments.length,
-            elapsedMs: Date.now() - startedAt,
-            comments
+            ...data
         });
-
     } catch (error) {
         console.error("Errore YouTube:", error.message);
-
-        res.status(500).json({
-            error: error.message
-        });
+        const statusCode = error.message === "Link YouTube non valido." ? 400 : 500;
+        res.status(statusCode).json({ error: error.message });
     }
 });
 app.get("/api/gemini-test", testLimiter, async (req, res) => {
@@ -282,27 +322,14 @@ app.get("/api/gemini-test", testLimiter, async (req, res) => {
         });
     }
 });
-app.post("/api/analyze", analysisLimiter, async (req, res) => {
+async function analyzeComments(comments) {
     const startedAt = Date.now();
-    try {
-        if (!GEMINI_API_KEY) {
-            return res.status(500).json({
-                error: "Chiave Gemini non configurata."
-            });
-        }
+    if (!GEMINI_API_KEY) throw new Error("Chiave Gemini non configurata.");
+    if (!Array.isArray(comments) || comments.length === 0) {
+        throw new Error("Non ci sono commenti da analizzare.");
+    }
 
-        const comments = req.body.comments;
-
-        if (!Array.isArray(comments) || comments.length === 0) {
-            return res.status(400).json({
-                error: "Non ci sono commenti da analizzare."
-            });
-        }
-
-        const selectedComments = comments.slice(
-            0,
-            MAX_COMMENTS_FOR_ANALYSIS
-        );
+    const selectedComments = comments.slice(0, MAX_COMMENTS_FOR_ANALYSIS);
 
 console.log("Commenti inviati a Gemini:", selectedComments.length);
 
@@ -400,23 +427,156 @@ ${commentsText}
             throw new Error("Gemini non ha restituito un'analisi.");
         }
 
-        res.json({
-            success: true,
-            commentsAnalyzed: selectedComments.length,
-            elapsedMs: Date.now() - startedAt,
-            analysis
-        });
+    return {
+        commentsAnalyzed: selectedComments.length,
+        elapsedMs: Date.now() - startedAt,
+        analysis
+    };
+}
 
+function publicAnalysisJob(job) {
+    const result = {
+        id: job.id,
+        status: job.status,
+        stage: job.stage,
+        createdAt: job.createdAt,
+        updatedAt: job.updatedAt,
+        elapsedMs: job.completedAt
+            ? job.completedAt - Date.parse(job.createdAt)
+            : Date.now() - Date.parse(job.createdAt)
+    };
+
+    if (job.status === "completed") {
+        Object.assign(result, {
+            video: job.video,
+            comments: job.comments,
+            commentsAnalyzed: job.commentsAnalyzed,
+            totalComments: job.totalComments,
+            commentsElapsedMs: job.commentsElapsedMs,
+            analysisElapsedMs: job.analysisElapsedMs,
+            analysis: job.analysis
+        });
+    }
+    if (job.status === "failed") result.error = job.error;
+    return result;
+}
+
+async function processAnalysisJob(jobId) {
+    const job = analysisJobs.get(jobId);
+    if (!job || job.status === "running" || job.status === "completed") return;
+
+    job.status = "running";
+    job.stage = "fetching_comments";
+    job.updatedAt = new Date().toISOString();
+    await saveAnalysisJobs();
+
+    try {
+        const videoData = await fetchVideoComments(job.url);
+        if (videoData.comments.length === 0) {
+            throw new Error("Non sono stati trovati commenti accessibili per questo video.");
+        }
+
+        const selectedComments = videoData.comments
+            .map((comment, index) => ({
+                comment,
+                index,
+                timestamp: Date.parse(comment.date)
+            }))
+            .sort((a, b) => {
+                const aTime = Number.isFinite(a.timestamp) ? a.timestamp : Infinity;
+                const bTime = Number.isFinite(b.timestamp) ? b.timestamp : Infinity;
+                return aTime - bTime || a.index - b.index;
+            })
+            .slice(0, MAX_COMMENTS_FOR_ANALYSIS)
+            .map(({ comment }) => comment);
+
+        job.video = videoData.video;
+        job.comments = selectedComments;
+        job.totalComments = videoData.totalComments;
+        job.commentsElapsedMs = videoData.elapsedMs;
+        job.stage = "analyzing";
+        job.updatedAt = new Date().toISOString();
+        await saveAnalysisJobs();
+
+        const analysisData = await analyzeComments(selectedComments);
+        job.commentsAnalyzed = analysisData.commentsAnalyzed;
+        job.analysisElapsedMs = analysisData.elapsedMs;
+        job.analysis = analysisData.analysis;
+        job.status = "completed";
+        job.stage = "completed";
+        job.completedAt = Date.now();
+        job.updatedAt = new Date().toISOString();
+        await saveAnalysisJobs();
+    } catch (error) {
+        job.status = "failed";
+        job.stage = "failed";
+        job.error = error.name === "TimeoutError"
+            ? "Gemini non ha risposto entro 3 minuti. Potrebbe essere sovraccarico: riprova più tardi."
+            : error.message;
+        job.updatedAt = new Date().toISOString();
+        console.error("Errore analisi:", job.error);
+        await saveAnalysisJobs();
+    }
+}
+
+app.post("/api/analyze-jobs", analysisLimiter, async (req, res) => {
+    await jobsReady;
+    const url = String(req.body.url || "").trim();
+    const requestId = String(req.body.requestId || "").slice(0, 100);
+
+    if (!getVideoId(url)) {
+        return res.status(400).json({ error: "Link YouTube non valido." });
+    }
+    if (!requestId) {
+        return res.status(400).json({ error: "Identificativo della richiesta mancante." });
+    }
+    if (!API_KEY || !GEMINI_API_KEY) {
+        return res.status(500).json({
+            error: !API_KEY ? "Chiave API YouTube non configurata." : "Chiave Gemini non configurata."
+        });
+    }
+
+    const retentionCutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    for (const [id, existing] of analysisJobs.entries()) {
+        if (Date.parse(existing.updatedAt) < retentionCutoff) analysisJobs.delete(id);
+    }
+
+    const existingJob = [...analysisJobs.values()].find(job => job.requestId === requestId);
+    if (existingJob) return res.status(202).json(publicAnalysisJob(existingJob));
+
+    const job = {
+        id: crypto.randomUUID(),
+        requestId,
+        url,
+        status: "queued",
+        stage: "queued",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+    };
+    analysisJobs.set(job.id, job);
+    await saveAnalysisJobs();
+    res.status(202).json(publicAnalysisJob(job));
+    setImmediate(() => processAnalysisJob(job.id));
+});
+
+app.get("/api/analyze-jobs/:id", async (req, res) => {
+    await jobsReady;
+    const job = analysisJobs.get(req.params.id);
+    if (!job) return res.status(404).json({ error: "Analisi non trovata o scaduta." });
+    res.json(publicAnalysisJob(job));
+});
+
+app.post("/api/analyze", analysisLimiter, async (req, res) => {
+    try {
+        const result = await analyzeComments(req.body.comments);
+        res.json({ success: true, ...result });
     } catch (error) {
         const timedOut = error.name === "TimeoutError";
         const message = timedOut
             ? "Gemini non ha risposto entro 3 minuti. Potrebbe essere sovraccarico: riprova più tardi."
             : error.message;
         console.error("Errore analisi:", message);
-
-        res.status(timedOut ? 504 : 500).json({
-            error: message
-        });
+        res.status(timedOut ? 504 : 500).json({ error: message });
     }
 });
 

@@ -795,161 +795,117 @@ function renderFormattedText(container, text) {
 
         async function analyzeVideo() {
             const url = document.getElementById("videoUrl").value.trim();
-            const status = document.getElementById("status");
-            const button = document.getElementById("analyzeButton");
-            const result = document.getElementById("result");
-
             if (!url) {
-                status.textContent = "Inserisci il link di un video YouTube.";
+                document.getElementById("status").textContent =
+                    "Inserisci il link di un video YouTube.";
                 return;
             }
 
             stopAnalysis();
             currentSummary = "";
+            const pendingJob = {
+                requestId: window.crypto?.randomUUID
+                    ? window.crypto.randomUUID()
+                    : `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+                url,
+                startedAt: Date.now(),
+                jobId: null
+            };
+            localStorage.setItem("youtubeInsightPendingJob", JSON.stringify(pendingJob));
+            await resumeAnalysisJob(pendingJob);
+        }
 
+        async function resumeAnalysisJob(pendingJob) {
+            const status = document.getElementById("status");
+            const button = document.getElementById("analyzeButton");
+            document.getElementById("result").classList.add("hidden");
             button.disabled = true;
             button.textContent = "Analisi in corso...";
-            status.textContent = "Sto recuperando i commenti...";
-            result.classList.add("hidden");
 
             try {
-                const commentsStartedAt = Date.now();
-                const commentsTimer = setInterval(() => {
-                    status.textContent = "Sto recuperando i commenti da YouTube... (" +
-                        formatElapsedTime(Date.now() - commentsStartedAt) + ")";
-                }, 1000);
-                let commentsResponse;
-                try {
-                    commentsResponse = await fetch("/api/comments", {
+                if (!pendingJob.jobId) {
+                    status.textContent = "Avvio dell'analisi sul server. Puoi passare a un'altra app: il lavoro continuerà...";
+                    const startResponse = await fetch("/api/analyze-jobs", {
                         method: "POST",
-                        headers: {
-                            "Content-Type": "application/json"
-                        },
-                        body: JSON.stringify({ url: url })
-                    });
-                } finally {
-                    clearInterval(commentsTimer);
-                }
-
-                const data = await commentsResponse.json();
-
-                if (!commentsResponse.ok) {
-                    throw new Error(
-                        data.error || "Errore nel recupero dei commenti."
-                    );
-                }
-
-                if (!data.comments || data.comments.length === 0) {
-                    throw new Error(
-                        "Non sono stati trovati commenti accessibili per questo video."
-                    );
-                }
-
-                renderVideoCard(data.video);
-
-                const commentsForAnalysis = data.comments
-                    .map((comment, index) => ({
-                        comment,
-                        index,
-                        timestamp: Date.parse(comment.date)
-                    }))
-                    .sort((a, b) => {
-                        const aTime = Number.isFinite(a.timestamp) ? a.timestamp : Infinity;
-                        const bTime = Number.isFinite(b.timestamp) ? b.timestamp : Infinity;
-                        return aTime - bTime || a.index - b.index;
-                    })
-                    .slice(0, 100)
-                    .map(({ comment }) => comment);
-
-                const selectedCommentsLabel = commentsForAnalysis.length === 100
-                    ? "i primi 100 commenti disponibili"
-                    : `tutti i ${commentsForAnalysis.length} commenti disponibili`;
-
-                status.textContent =
-                    "Recuperati " + data.comments.length + " commenti da YouTube in " +
-                    formatElapsedTime(data.elapsedMs || Date.now() - commentsStartedAt) +
-                    ". Gemini sta analizzando " +
-                    selectedCommentsLabel + " in ordine cronologico, dal più vecchio...";
-
-                const analysisStartedAt = Date.now();
-                const analysisTimer = setInterval(() => {
-                    status.textContent = "Gemini sta analizzando " + selectedCommentsLabel +
-                        " in ordine cronologico, dal più vecchio... (" +
-                        formatElapsedTime(Date.now() - analysisStartedAt) + ")";
-                }, 1000);
-                let analysisResponse;
-                try {
-                    analysisResponse = await fetch("/api/analyze", {
-                        method: "POST",
-                        headers: {
-                            "Content-Type": "application/json"
-                        },
+                        headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({
-                            comments: commentsForAnalysis
+                            url: pendingJob.url,
+                            requestId: pendingJob.requestId
                         })
                     });
-                } finally {
-                    clearInterval(analysisTimer);
+                    const startedJob = await startResponse.json();
+                    if (!startResponse.ok) {
+                        throw new Error(startedJob.error || "Impossibile avviare l'analisi.");
+                    }
+                    pendingJob.jobId = startedJob.id;
+                    localStorage.setItem("youtubeInsightPendingJob", JSON.stringify(pendingJob));
                 }
 
-                const analysisData = await analysisResponse.json();
+                while (true) {
+                    const jobResponse = await fetch(`/api/analyze-jobs/${encodeURIComponent(pendingJob.jobId)}`, {
+                        cache: "no-store"
+                    });
+                    const job = await jobResponse.json();
+                    if (!jobResponse.ok) {
+                        throw new Error(job.error || "Non riesco a recuperare lo stato dell'analisi.");
+                    }
 
-                if (!analysisResponse.ok) {
-                    throw new Error(
-                        analysisData.error || "Errore durante l'analisi AI."
-                    );
+                    if (job.status === "completed") {
+                        localStorage.removeItem("youtubeInsightPendingJob");
+                        renderCompletedAnalysis(job, pendingJob.startedAt);
+                        break;
+                    }
+                    if (job.status === "failed") {
+                        localStorage.removeItem("youtubeInsightPendingJob");
+                        throw new Error(job.error || "L'analisi non è riuscita.");
+                    }
+
+                    status.textContent = job.stage === "analyzing"
+                        ? `Gemini sta analizzando i commenti... (${formatElapsedTime(job.elapsedMs)}) Puoi lasciare Safari e tornare più tardi.`
+                        : `Sto recuperando i commenti da YouTube... (${formatElapsedTime(job.elapsedMs)}) Puoi lasciare Safari e tornare più tardi.`;
+                    await new Promise(resolve => setTimeout(resolve, 2500));
                 }
-
-                currentAnalysis = analysisData.analysis;
-                renderVisualOverview(currentAnalysis);
-
-                const parts = extractSummary(currentAnalysis);
-                currentSummary = cleanSummary(parts.summary);
-
-                const summaryElement = document.getElementById("summary");
-                summaryElement.innerHTML = "";
-
-                const summaryTitle = document.createElement("h3");
-                summaryTitle.textContent = "Sintesi iniziale";
-
-                const summaryText = document.createElement("div");
-                summaryText.className = "analysis-text";
-renderFormattedText(summaryText, currentSummary);
-                summaryElement.appendChild(summaryTitle);
-                summaryElement.appendChild(summaryText);
-
-                const detailsElement =
-                    document.getElementById("detailedAnalysis");
-
-                renderFormattedText(
-    detailsElement,
-    parts.details || "Analisi dettagliata non disponibile."
-);
-
-                const commentsAnalyzed =
-                    analysisData.commentsAnalyzed || commentsForAnalysis.length;
-                const analyzedCommentsLabel = commentsAnalyzed === 100
-                    ? "i primi 100 commenti disponibili"
-                    : `tutti i ${commentsAnalyzed} commenti disponibili`;
-
-                document.getElementById("analysisCount").textContent =
-                    `Commenti analizzati: ${commentsAnalyzed} — ${analyzedCommentsLabel}, in ordine cronologico dal più vecchio.`;
-
-                showComments(commentsForAnalysis);
-
-                result.classList.remove("hidden");
-
-                status.textContent =
-                    `Analisi completata in ${formatElapsedTime(Date.now() - commentsStartedAt)}. ` +
-                    `Sono stati analizzati ${analyzedCommentsLabel}, in ordine cronologico dal più vecchio. ` +
-                    `Recupero YouTube: ${formatElapsedTime(data.elapsedMs || 0)}; Gemini: ${formatElapsedTime(analysisData.elapsedMs || 0)}.`;
-
             } catch (error) {
                 status.textContent = "Si è verificato un errore: " + error.message;
             } finally {
                 button.disabled = false;
                 button.textContent = "Analizza i commenti";
             }
+        }
+
+        function renderCompletedAnalysis(job, startedAt) {
+            currentAnalysis = job.analysis;
+            renderVideoCard(job.video);
+            renderVisualOverview(currentAnalysis);
+
+            const parts = extractSummary(currentAnalysis);
+            currentSummary = cleanSummary(parts.summary);
+
+            const summaryElement = document.getElementById("summary");
+            summaryElement.innerHTML = "";
+            const summaryTitle = document.createElement("h3");
+            summaryTitle.textContent = "Sintesi iniziale";
+            const summaryText = document.createElement("div");
+            summaryText.className = "analysis-text";
+            renderFormattedText(summaryText, currentSummary);
+            summaryElement.appendChild(summaryTitle);
+            summaryElement.appendChild(summaryText);
+
+            const detailsElement = document.getElementById("detailedAnalysis");
+            renderFormattedText(detailsElement, parts.details || "Analisi dettagliata non disponibile.");
+
+            const commentsAnalyzed = job.commentsAnalyzed || job.comments?.length || 0;
+            const analyzedCommentsLabel = commentsAnalyzed === 100
+                ? "i primi 100 commenti disponibili"
+                : `tutti i ${commentsAnalyzed} commenti disponibili`;
+            document.getElementById("analysisCount").textContent =
+                `Commenti analizzati: ${commentsAnalyzed} — ${analyzedCommentsLabel}, in ordine cronologico dal più vecchio.`;
+            showComments(job.comments || []);
+            document.getElementById("result").classList.remove("hidden");
+            document.getElementById("status").textContent =
+                `Analisi completata in ${formatElapsedTime(Date.now() - startedAt)}. ` +
+                `Sono stati analizzati ${analyzedCommentsLabel}, in ordine cronologico dal più vecchio. ` +
+                `Recupero YouTube: ${formatElapsedTime(job.commentsElapsedMs || 0)}; Gemini: ${formatElapsedTime(job.analysisElapsedMs || 0)}.`;
         }
 
         function renderVideoCard(video) {
@@ -996,6 +952,17 @@ renderFormattedText(summaryText, currentSummary);
         function stopAnalysis() {
             if ("speechSynthesis" in window) {
                 window.speechSynthesis.cancel();
+            }
+        }
+
+        const savedAnalysisJob = localStorage.getItem("youtubeInsightPendingJob");
+        if (savedAnalysisJob) {
+            try {
+                const pendingJob = JSON.parse(savedAnalysisJob);
+                document.getElementById("videoUrl").value = pendingJob.url || "";
+                resumeAnalysisJob(pendingJob);
+            } catch {
+                localStorage.removeItem("youtubeInsightPendingJob");
             }
         }
     </script>
