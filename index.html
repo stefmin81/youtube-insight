@@ -166,6 +166,15 @@
             font-size: 13px;
         }
 
+        .search-result-button.is-loading {
+            background: #1d4ed8;
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
+        }
+
+        #resetSearchButton {
+            margin-top: 14px;
+        }
+
         #searchStatus {
             margin-top: 12px;
             color: #4b5563;
@@ -437,6 +446,9 @@
             </button>
             <div id="searchStatus" role="status" aria-live="polite"></div>
             <div id="searchResults" class="search-results hidden" aria-label="Risultati della ricerca"></div>
+            <button class="secondary hidden" type="button" id="resetSearchButton" onclick="resetSearch()">
+                Nuova ricerca
+            </button>
         </section>
 
         <section class="panel" aria-labelledby="directLinkTitle">
@@ -874,6 +886,11 @@ function renderFormattedText(container, text) {
             const results = document.getElementById("searchResults");
             const query = input.value.trim();
 
+            if (localStorage.getItem("youtubeInsightPendingJob")) {
+                status.textContent = "Attendi il completamento dell'analisi prima di avviare una nuova ricerca.";
+                return;
+            }
+
             if (query.length < 2) {
                 status.textContent = "Inserisci almeno due caratteri per cercare.";
                 results.classList.add("hidden");
@@ -897,6 +914,7 @@ function renderFormattedText(container, text) {
 
                 renderVideoSearchResults(data.videos || []);
                 if (data.videos?.length) {
+                    document.getElementById("resetSearchButton").classList.remove("hidden");
                     status.textContent = data.videos.length === 20
                         ? "Ecco i primi 20 risultati più pertinenti. Scegli un video per analizzarne i commenti."
                         : `YouTube ha trovato ${data.videos.length} risultati. Scegli un video per analizzarne i commenti.`;
@@ -929,7 +947,7 @@ function renderFormattedText(container, text) {
                 const details = document.createElement("div");
                 const title = document.createElement("h3");
                 title.className = "search-result-title";
-                title.textContent = video.title;
+                title.textContent = cleanVideoTitle(video.title);
 
                 const author = document.createElement("p");
                 author.className = "search-result-author";
@@ -942,7 +960,7 @@ function renderFormattedText(container, text) {
                 analyzeButton.addEventListener("click", () => {
                     const videoUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(video.id)}`;
                     document.getElementById("videoUrl").value = videoUrl;
-                    analyzeVideo(videoUrl);
+                    analyzeVideo(videoUrl, analyzeButton);
                 });
 
                 details.append(title, author, analyzeButton);
@@ -951,7 +969,32 @@ function renderFormattedText(container, text) {
             });
         }
 
-        async function analyzeVideo(urlOverride) {
+        function cleanVideoTitle(value) {
+            const title = document.createElement("textarea");
+            title.innerHTML = String(value || "");
+            return title.value.replace(/^\s*#{1,6}\s+/, "").trim();
+        }
+
+        function resetSearch() {
+            if (localStorage.getItem("youtubeInsightPendingJob")) {
+                document.getElementById("searchStatus").textContent =
+                    "L'analisi è ancora in corso. Potrai avviare una nuova ricerca appena sarà terminata.";
+                return;
+            }
+
+            document.getElementById("videoSearchInput").value = "";
+            document.getElementById("videoUrl").value = "";
+            document.getElementById("searchResults").replaceChildren();
+            document.getElementById("searchResults").classList.add("hidden");
+            document.getElementById("searchStatus").textContent = "";
+            document.getElementById("resetSearchButton").classList.add("hidden");
+            document.getElementById("status").textContent = "";
+            document.getElementById("result").classList.add("hidden");
+            document.getElementById("videoSearchInput").focus();
+            document.getElementById("searchTitle").scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+
+        async function analyzeVideo(urlOverride, clickedSearchButton) {
             const urlInput = document.getElementById("videoUrl");
             const url = (urlOverride || urlInput.value).trim();
             if (!url) {
@@ -971,15 +1014,26 @@ function renderFormattedText(container, text) {
                 jobId: null
             };
             localStorage.setItem("youtubeInsightPendingJob", JSON.stringify(pendingJob));
-            await resumeAnalysisJob(pendingJob);
+            await resumeAnalysisJob(pendingJob, clickedSearchButton);
         }
 
-        async function resumeAnalysisJob(pendingJob) {
+        async function resumeAnalysisJob(pendingJob, clickedSearchButton) {
             const status = document.getElementById("status");
             const button = document.getElementById("analyzeButton");
             document.getElementById("result").classList.add("hidden");
             button.disabled = true;
             button.textContent = "Analisi in corso...";
+            document.getElementById("searchButton").disabled = true;
+            document.getElementById("resetSearchButton").disabled = true;
+            document.querySelectorAll(".search-result-button").forEach(searchButton => {
+                searchButton.disabled = true;
+                searchButton.textContent = searchButton === clickedSearchButton
+                    ? "Analisi in corso..."
+                    : "Attendi...";
+                searchButton.classList.toggle("is-loading", searchButton === clickedSearchButton);
+            });
+            status.textContent = "Richiesta ricevuta. Sto avviando l'analisi...";
+            status.scrollIntoView({ behavior: "smooth", block: "center" });
 
             try {
                 if (!pendingJob.jobId) {
@@ -998,6 +1052,7 @@ function renderFormattedText(container, text) {
                     }
                     pendingJob.jobId = startedJob.id;
                     localStorage.setItem("youtubeInsightPendingJob", JSON.stringify(pendingJob));
+                    status.scrollIntoView({ behavior: "smooth", block: "center" });
                 }
 
                 while (true) {
@@ -1029,6 +1084,13 @@ function renderFormattedText(container, text) {
             } finally {
                 button.disabled = false;
                 button.textContent = "Analizza i commenti";
+                document.getElementById("searchButton").disabled = false;
+                document.getElementById("resetSearchButton").disabled = false;
+                document.querySelectorAll(".search-result-button").forEach(searchButton => {
+                    searchButton.disabled = false;
+                    searchButton.textContent = "Analizza commenti";
+                    searchButton.classList.remove("is-loading");
+                });
             }
         }
 
