@@ -226,6 +226,7 @@ app.get("/api/search-videos", searchLimiter, async (req, res) => {
                 id: item.id.videoId,
                 title: item.snippet?.title || "Titolo non disponibile",
                 author: item.snippet?.channelTitle || "Autore non disponibile",
+                publishedAt: item.snippet?.publishedAt || null,
                 thumbnail: item.snippet?.thumbnails?.medium?.url ||
                     item.snippet?.thumbnails?.high?.url ||
                     item.snippet?.thumbnails?.default?.url || null
