@@ -170,6 +170,12 @@
             overflow-wrap: anywhere;
         }
 
+        .search-result-date {
+            margin: 3px 0 0;
+            color: #9ca3af;
+            font-size: 12px;
+        }
+
         .search-result-button {
             width: auto;
             margin-top: 10px;
@@ -456,8 +462,9 @@
                 Cerca video
             </button>
             <div id="searchStatus" role="status" aria-live="polite"></div>
+            <button class="secondary hidden" type="button" id="resetSearchTopButton" data-reset-search onclick="resetSearch()">Nuova ricerca</button>
             <div id="searchResults" class="search-results hidden" aria-label="Risultati della ricerca"></div>
-            <button class="secondary hidden" type="button" id="resetSearchButton" onclick="resetSearch()">
+            <button class="secondary hidden" type="button" id="resetSearchButton" data-reset-search onclick="resetSearch()">
                 Nuova ricerca
             </button>
         </section>
@@ -949,7 +956,7 @@ function renderFormattedText(container, text) {
 
                 renderVideoSearchResults(data.videos || []);
                 if (data.videos?.length) {
-                    document.getElementById("resetSearchButton").classList.remove("hidden");
+                    document.querySelectorAll("[data-reset-search]").forEach(button => button.classList.remove("hidden"));
                     status.textContent = data.videos.length === 20
                         ? "Ecco i primi 20 risultati più pertinenti. Scegli un video per analizzarne i commenti."
                         : `YouTube ha trovato ${data.videos.length} risultati. Scegli un video per analizzarne i commenti.`;
@@ -988,6 +995,10 @@ function renderFormattedText(container, text) {
                 author.className = "search-result-author";
                 author.textContent = video.author;
 
+                const uploadDate = document.createElement("p");
+                uploadDate.className = "search-result-date";
+                uploadDate.textContent = formatUploadDate(video.publishedAt);
+
                 const analyzeButton = document.createElement("button");
                 analyzeButton.className = "primary search-result-button";
                 analyzeButton.type = "button";
@@ -998,10 +1009,21 @@ function renderFormattedText(container, text) {
                     analyzeVideo(videoUrl, analyzeButton);
                 });
 
-                details.append(title, author, analyzeButton);
+                details.append(title, author, uploadDate, analyzeButton);
                 card.append(thumbnail, details);
                 results.appendChild(card);
             });
+        }
+
+        function formatUploadDate(value) {
+            if (!value) return "Data di pubblicazione non disponibile";
+            const publishedAt = new Date(value);
+            if (Number.isNaN(publishedAt.getTime())) return "Data di pubblicazione non disponibile";
+            return new Intl.DateTimeFormat("it-IT", {
+                day: "numeric",
+                month: "long",
+                year: "numeric"
+            }).format(publishedAt);
         }
 
         function cleanVideoTitle(value) {
@@ -1022,7 +1044,7 @@ function renderFormattedText(container, text) {
             document.getElementById("searchResults").replaceChildren();
             document.getElementById("searchResults").classList.add("hidden");
             document.getElementById("searchStatus").textContent = "";
-            document.getElementById("resetSearchButton").classList.add("hidden");
+            document.querySelectorAll("[data-reset-search]").forEach(button => button.classList.add("hidden"));
             document.getElementById("status").textContent = "";
             document.getElementById("result").classList.add("hidden");
             document.getElementById("videoSearchInput").focus();
@@ -1064,7 +1086,7 @@ function renderFormattedText(container, text) {
             cancelButton.disabled = false;
             cancelButton.textContent = "Interrompi analisi";
             document.getElementById("searchButton").disabled = true;
-            document.getElementById("resetSearchButton").disabled = true;
+            document.querySelectorAll("[data-reset-search]").forEach(button => button.disabled = true);
             document.querySelectorAll(".search-result-button").forEach(searchButton => {
                 searchButton.disabled = true;
                 searchButton.textContent = searchButton === clickedSearchButton
@@ -1140,7 +1162,7 @@ function renderFormattedText(container, text) {
                 cancelButton.disabled = false;
                 analysisCancellationRequested = false;
                 document.getElementById("searchButton").disabled = false;
-                document.getElementById("resetSearchButton").disabled = false;
+                document.querySelectorAll("[data-reset-search]").forEach(button => button.disabled = false);
                 document.querySelectorAll(".search-result-button").forEach(searchButton => {
                     searchButton.disabled = false;
                     searchButton.textContent = "Analizza commenti";
