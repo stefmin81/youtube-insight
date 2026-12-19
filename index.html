@@ -1168,7 +1168,12 @@ function renderFormattedText(container, text) {
                     await new Promise(resolve => setTimeout(resolve, 2500));
                 }
             } catch (error) {
-                status.textContent = "Si è verificato un errore: " + error.message;
+                if (pendingJob.jobId && /analisi non trovata o scaduta/i.test(error.message)) {
+                    localStorage.removeItem("youtubeInsightPendingJob");
+                    status.textContent = "L'analisi precedente non è più disponibile. Puoi avviare una nuova ricerca.";
+                } else {
+                    status.textContent = "Si è verificato un errore: " + error.message;
+                }
             } finally {
                 button.disabled = false;
                 button.textContent = "Analizza i commenti";
