@@ -65,6 +65,7 @@ const GEMINI_REQUEST_TIMEOUT_MS = 180000;
 const JOB_STORE_PATH = process.env.ANALYSIS_JOBS_PATH ||
     path.join(__dirname, ".data", "analysis-jobs.json");
 const analysisJobs = new Map();
+const analysisAbortControllers = new Map();
 const videoSearchCache = new Map();
 const MAX_VIDEO_SEARCHES_PER_DAY = 90;
 let videoSearchQuotaDay = getPacificQuotaDay();
@@ -149,7 +150,7 @@ function getVideoId(url) {
     }
 }
 
-async function youtubeRequest(endpoint, params) {
+async function youtubeRequest(endpoint, params, signal) {
     const url = new URL(
         `https://www.googleapis.com/youtube/v3/${endpoint}`
     );
@@ -161,7 +162,7 @@ async function youtubeRequest(endpoint, params) {
         url.searchParams.set(key, value);
     });
 
-    const response = await fetch(url);
+    const response = await fetch(url, { signal });
 
     const data = await response.json();
 
@@ -243,7 +244,7 @@ app.get("/api/search-videos", searchLimiter, async (req, res) => {
     }
 });
 
-async function fetchVideoComments(url) {
+async function fetchVideoComments(url, signal) {
     const startedAt = Date.now();
     if (!API_KEY) throw new Error("Chiave API YouTube non configurata.");
 
@@ -254,7 +255,7 @@ async function fetchVideoComments(url) {
     const videoDetailsPromise = youtubeRequest("videos", {
         part: "snippet",
         id: videoId
-    });
+    }, signal);
 
     let comments = [];
     let pageToken = null;
@@ -270,7 +271,7 @@ async function fetchVideoComments(url) {
 
         if (pageToken) params.pageToken = pageToken;
 
-        const data = await youtubeRequest("commentThreads", params);
+        const data = await youtubeRequest("commentThreads", params, signal);
         const threads = data.items || [];
 
         for (let index = 0; index < threads.length; index += REPLY_FETCH_CONCURRENCY) {
@@ -303,7 +304,7 @@ async function fetchVideoComments(url) {
 
                         if (replyToken) replyParams.pageToken = replyToken;
 
-                        const replyData = await youtubeRequest("comments", replyParams);
+                        const replyData = await youtubeRequest("comments", replyParams, signal);
                         replies.push(...(replyData.items || []));
                         replyToken = replyData.nextPageToken || null;
                     } while (replyToken);
@@ -410,7 +411,7 @@ app.get("/api/gemini-test", testLimiter, async (req, res) => {
         });
     }
 });
-async function analyzeComments(comments) {
+async function analyzeComments(comments, signal) {
     const startedAt = Date.now();
     if (!GEMINI_API_KEY) throw new Error("Chiave Gemini non configurata.");
     if (!Array.isArray(comments) || comments.length === 0) {
@@ -488,7 +489,9 @@ ${commentsText}
                     "Content-Type": "application/json",
                     "x-goog-api-key": GEMINI_API_KEY
                 },
-                signal: AbortSignal.timeout(GEMINI_REQUEST_TIMEOUT_MS),
+                signal: signal
+                    ? AbortSignal.any([signal, AbortSignal.timeout(GEMINI_REQUEST_TIMEOUT_MS)])
+                    : AbortSignal.timeout(GEMINI_REQUEST_TIMEOUT_MS),
                 body: JSON.stringify({
                     contents: [{
                         parts: [{
@@ -546,12 +549,16 @@ function publicAnalysisJob(job) {
         });
     }
     if (job.status === "failed") result.error = job.error;
+    if (job.status === "cancelled") result.error = "Analisi interrotta.";
     return result;
 }
 
 async function processAnalysisJob(jobId) {
     const job = analysisJobs.get(jobId);
-    if (!job || job.status === "running" || job.status === "completed") return;
+    if (!job || job.status === "running" || job.status === "completed" || job.status === "cancelled") return;
+
+    const controller = new AbortController();
+    analysisAbortControllers.set(jobId, controller);
 
     job.status = "running";
     job.stage = "fetching_comments";
@@ -559,7 +566,7 @@ async function processAnalysisJob(jobId) {
     await saveAnalysisJobs();
 
     try {
-        const videoData = await fetchVideoComments(job.url);
+        const videoData = await fetchVideoComments(job.url, controller.signal);
         if (videoData.comments.length === 0) {
             throw new Error("Non sono stati trovati commenti accessibili per questo video.");
         }
@@ -586,7 +593,7 @@ async function processAnalysisJob(jobId) {
         job.updatedAt = new Date().toISOString();
         await saveAnalysisJobs();
 
-        const analysisData = await analyzeComments(selectedComments);
+        const analysisData = await analyzeComments(selectedComments, controller.signal);
         job.commentsAnalyzed = analysisData.commentsAnalyzed;
         job.analysisElapsedMs = analysisData.elapsedMs;
         job.analysis = analysisData.analysis;
@@ -596,6 +603,7 @@ async function processAnalysisJob(jobId) {
         job.updatedAt = new Date().toISOString();
         await saveAnalysisJobs();
     } catch (error) {
+        if (job.status === "cancelled") return;
         job.status = "failed";
         job.stage = "failed";
         job.error = error.name === "TimeoutError"
@@ -604,6 +612,8 @@ async function processAnalysisJob(jobId) {
         job.updatedAt = new Date().toISOString();
         console.error("Errore analisi:", job.error);
         await saveAnalysisJobs();
+    } finally {
+        analysisAbortControllers.delete(jobId);
     }
 }
 
@@ -651,6 +661,22 @@ app.get("/api/analyze-jobs/:id", async (req, res) => {
     await jobsReady;
     const job = analysisJobs.get(req.params.id);
     if (!job) return res.status(404).json({ error: "Analisi non trovata o scaduta." });
+    res.json(publicAnalysisJob(job));
+});
+
+app.post("/api/analyze-jobs/:id/cancel", async (req, res) => {
+    await jobsReady;
+    const job = analysisJobs.get(req.params.id);
+    if (!job) return res.status(404).json({ error: "Analisi non trovata o scaduta." });
+
+    if (job.status === "queued" || job.status === "running") {
+        job.status = "cancelled";
+        job.stage = "cancelled";
+        job.updatedAt = new Date().toISOString();
+        analysisAbortControllers.get(job.id)?.abort();
+        await saveAnalysisJobs();
+    }
+
     res.json(publicAnalysisJob(job));
 });
 
