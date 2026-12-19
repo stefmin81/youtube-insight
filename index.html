@@ -459,7 +459,7 @@
         <p class="subtitle">
             Analizza le opinioni del pubblico attraverso i commenti di YouTube.
         </p>
-        <p class="site-version">Versione 1.0.0</p>
+        <p class="site-version">Versione 1.1.0</p>
 
         <section class="panel" aria-labelledby="searchTitle">
             <h2 class="section-title" id="searchTitle">Cerca un video su YouTube</h2>
@@ -563,7 +563,7 @@
         }
 
         function extractSummary(analysis) {
-            const marker = /^[\t ]*(?:#{1,6}[\t ]*)?(?:\d+[.)][\t ]*)?(?:OPINIONE GENERALE|SENTIMENT|TEMI RICORRENTI|COSA PIACE|CRITICHE E ASPETTI NEGATIVI|POLEMICHE, IRONIA E SARCASMO|CONCLUSIONE)[\t ]*:?[\t ]*$/im;
+            const marker = /^[\t ]*(?:#{1,6}[\t ]*)?(?:\d+[.)][\t ]*)?(?:OPINIONE GENERALE|SENTIMENT|TEMI RICORRENTI|APPREZZAMENTI|CRITICHE|POLEMICHE, IRONIA E SARCASMO)[\t ]*:?[\t ]*$/im;
             const match = marker.exec(analysis);
 
             if (match) {
@@ -591,10 +591,9 @@
             "OPINIONE GENERALE",
             "SENTIMENT",
             "TEMI RICORRENTI",
-            "COSA PIACE",
-            "CRITICHE E ASPETTI NEGATIVI",
-            "POLEMICHE, IRONIA E SARCASMO",
-            "CONCLUSIONE"
+            "APPREZZAMENTI",
+            "CRITICHE",
+            "POLEMICHE, IRONIA E SARCASMO"
         ];
 
         function extractAnalysisSection(analysis, title) {
@@ -1254,9 +1253,7 @@ function renderFormattedText(container, text) {
             renderFormattedText(detailsElement, parts.details || "Analisi dettagliata non disponibile.");
 
             const commentsAnalyzed = job.commentsAnalyzed || job.comments?.length || 0;
-            const analyzedCommentsLabel = commentsAnalyzed === 100
-                ? "i primi 100 commenti disponibili"
-                : `tutti i ${commentsAnalyzed} commenti disponibili`;
+            const analyzedCommentsLabel = `i primi ${commentsAnalyzed} commenti disponibili`;
             document.getElementById("analysisCount").textContent =
                 `Commenti analizzati: ${commentsAnalyzed} — ${analyzedCommentsLabel}, in ordine cronologico dal più vecchio.`;
             showComments(job.comments || []);
