@@ -463,6 +463,9 @@
             <button class="primary" id="analyzeButton" onclick="analyzeVideo()">
                 Analizza i commenti
             </button>
+            <button class="secondary hidden" type="button" id="cancelAnalysisButton" onclick="cancelAnalysis()">
+                Interrompi analisi
+            </button>
             <div id="status" role="status" aria-live="polite"></div>
         </section>
 
@@ -518,6 +521,7 @@
     <script>
         let currentAnalysis = "";
         let currentSummary = "";
+        let analysisCancellationRequested = false;
 
         function formatElapsedTime(milliseconds) {
             const totalSeconds = Math.max(0, Math.round(milliseconds / 1000));
@@ -1004,6 +1008,7 @@ function renderFormattedText(container, text) {
             }
 
             stopAnalysis();
+            analysisCancellationRequested = false;
             currentSummary = "";
             const pendingJob = {
                 requestId: window.crypto?.randomUUID
@@ -1020,9 +1025,13 @@ function renderFormattedText(container, text) {
         async function resumeAnalysisJob(pendingJob, clickedSearchButton) {
             const status = document.getElementById("status");
             const button = document.getElementById("analyzeButton");
+            const cancelButton = document.getElementById("cancelAnalysisButton");
             document.getElementById("result").classList.add("hidden");
             button.disabled = true;
             button.textContent = "Analisi in corso...";
+            cancelButton.classList.remove("hidden");
+            cancelButton.disabled = false;
+            cancelButton.textContent = "Interrompi analisi";
             document.getElementById("searchButton").disabled = true;
             document.getElementById("resetSearchButton").disabled = true;
             document.querySelectorAll(".search-result-button").forEach(searchButton => {
@@ -1053,6 +1062,13 @@ function renderFormattedText(container, text) {
                     pendingJob.jobId = startedJob.id;
                     localStorage.setItem("youtubeInsightPendingJob", JSON.stringify(pendingJob));
                     status.scrollIntoView({ behavior: "smooth", block: "center" });
+                    if (analysisCancellationRequested) {
+                        const cancelledJob = await sendAnalysisCancellation(pendingJob.jobId);
+                        if (cancelledJob.status === "cancelled") {
+                            localStorage.removeItem("youtubeInsightPendingJob");
+                            status.textContent = "Analisi interrotta. Puoi avviare una nuova ricerca.";
+                        }
+                    }
                 }
 
                 while (true) {
@@ -1073,6 +1089,11 @@ function renderFormattedText(container, text) {
                         localStorage.removeItem("youtubeInsightPendingJob");
                         throw new Error(job.error || "L'analisi non è riuscita.");
                     }
+                    if (job.status === "cancelled") {
+                        localStorage.removeItem("youtubeInsightPendingJob");
+                        status.textContent = "Analisi interrotta. Puoi avviare una nuova ricerca.";
+                        break;
+                    }
 
                     status.textContent = job.stage === "analyzing"
                         ? `Gemini sta analizzando i commenti... (${formatElapsedTime(job.elapsedMs)}) Puoi lasciare Safari e tornare più tardi.`
@@ -1084,6 +1105,9 @@ function renderFormattedText(container, text) {
             } finally {
                 button.disabled = false;
                 button.textContent = "Analizza i commenti";
+                cancelButton.classList.add("hidden");
+                cancelButton.disabled = false;
+                analysisCancellationRequested = false;
                 document.getElementById("searchButton").disabled = false;
                 document.getElementById("resetSearchButton").disabled = false;
                 document.querySelectorAll(".search-result-button").forEach(searchButton => {
@@ -1091,6 +1115,48 @@ function renderFormattedText(container, text) {
                     searchButton.textContent = "Analizza commenti";
                     searchButton.classList.remove("is-loading");
                 });
+            }
+        }
+
+        async function sendAnalysisCancellation(jobId) {
+            const response = await fetch(`/api/analyze-jobs/${encodeURIComponent(jobId)}/cancel`, {
+                method: "POST"
+            });
+            const job = await response.json();
+            if (!response.ok) {
+                throw new Error(job.error || "Non riesco a interrompere l'analisi.");
+            }
+            return job;
+        }
+
+        async function cancelAnalysis() {
+            const cancelButton = document.getElementById("cancelAnalysisButton");
+            const status = document.getElementById("status");
+            const pendingJob = JSON.parse(localStorage.getItem("youtubeInsightPendingJob") || "null");
+            if (!pendingJob) return;
+
+            analysisCancellationRequested = true;
+            cancelButton.disabled = true;
+            cancelButton.textContent = "Interruzione in corso...";
+
+            if (!pendingJob.jobId) {
+                status.textContent = "Interrompo l'analisi appena il server la avvia...";
+                return;
+            }
+
+            try {
+                const job = await sendAnalysisCancellation(pendingJob.jobId);
+                if (job.status === "cancelled") {
+                    localStorage.removeItem("youtubeInsightPendingJob");
+                    status.textContent = "Analisi interrotta. Puoi avviare una nuova ricerca.";
+                } else if (job.status === "completed") {
+                    status.textContent = "L'analisi è già terminata; sto mostrando i risultati.";
+                }
+            } catch (error) {
+                analysisCancellationRequested = false;
+                cancelButton.disabled = false;
+                cancelButton.textContent = "Interrompi analisi";
+                status.textContent = "Non riesco a interrompere l'analisi: " + error.message;
             }
         }
 
