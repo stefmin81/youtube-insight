@@ -26,6 +26,16 @@ const commentsLimiter = rateLimit({
     }
 });
 
+const searchLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 10,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: {
+        error: "Hai raggiunto il limite temporaneo di ricerche. Riprova più tardi."
+    }
+});
+
 const analysisLimiter = rateLimit({
     windowMs: 60 * 60 * 1000,
     limit: 5,
@@ -55,6 +65,10 @@ const GEMINI_REQUEST_TIMEOUT_MS = 180000;
 const JOB_STORE_PATH = process.env.ANALYSIS_JOBS_PATH ||
     path.join(__dirname, ".data", "analysis-jobs.json");
 const analysisJobs = new Map();
+const videoSearchCache = new Map();
+const MAX_VIDEO_SEARCHES_PER_DAY = 90;
+let videoSearchQuotaDay = getPacificQuotaDay();
+let videoSearchesToday = 0;
 let jobStoreWrite = Promise.resolve();
 let jobsReady;
 
@@ -102,6 +116,17 @@ async function loadAnalysisJobs() {
 }
 
 jobsReady = loadAnalysisJobs();
+
+function getPacificQuotaDay() {
+    const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: "America/Los_Angeles",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).formatToParts(new Date());
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return `${values.year}-${values.month}-${values.day}`;
+}
 function getVideoId(url) {
     try {
         const parsed = new URL(url);
@@ -153,6 +178,69 @@ app.get("/api/status", (req, res) => {
     res.json({
         message: "YouTube Insight server is running!"
     });
+});
+
+app.get("/api/search-videos", searchLimiter, async (req, res) => {
+    if (!API_KEY) {
+        return res.status(500).json({ error: "Chiave API YouTube non configurata." });
+    }
+
+    const query = String(req.query.q || "").trim();
+    if (query.length < 2) {
+        return res.status(400).json({ error: "Inserisci almeno due caratteri per cercare." });
+    }
+    if (query.length > 150) {
+        return res.status(400).json({ error: "La ricerca è troppo lunga." });
+    }
+
+    const cacheKey = query.toLocaleLowerCase("it-IT");
+    const cached = videoSearchCache.get(cacheKey);
+    if (cached && Date.now() - cached.cachedAt < 5 * 60 * 1000) {
+        return res.json({ success: true, videos: cached.videos, cached: true });
+    }
+
+    const currentQuotaDay = getPacificQuotaDay();
+    if (currentQuotaDay !== videoSearchQuotaDay) {
+        videoSearchQuotaDay = currentQuotaDay;
+        videoSearchesToday = 0;
+    }
+    if (videoSearchesToday >= MAX_VIDEO_SEARCHES_PER_DAY) {
+        return res.status(429).json({
+            error: "Per oggi è stato raggiunto il limite di ricerche YouTube. Riprova domani."
+        });
+    }
+
+    videoSearchesToday += 1;
+    try {
+        const data = await youtubeRequest("search", {
+            part: "snippet",
+            type: "video",
+            q: query,
+            maxResults: 20,
+            order: "relevance"
+        });
+        const videos = (data.items || [])
+            .filter(item => item.id?.videoId)
+            .map(item => ({
+                id: item.id.videoId,
+                title: item.snippet?.title || "Titolo non disponibile",
+                author: item.snippet?.channelTitle || "Autore non disponibile",
+                thumbnail: item.snippet?.thumbnails?.medium?.url ||
+                    item.snippet?.thumbnails?.high?.url ||
+                    item.snippet?.thumbnails?.default?.url || null
+            }));
+
+        videoSearchCache.set(cacheKey, { videos, cachedAt: Date.now() });
+        if (videoSearchCache.size > 200) {
+            const oldestKey = videoSearchCache.keys().next().value;
+            videoSearchCache.delete(oldestKey);
+        }
+
+        res.json({ success: true, videos, cached: false });
+    } catch (error) {
+        console.error("Errore ricerca video:", error.message);
+        res.status(500).json({ error: error.message });
+    }
 });
 
 async function fetchVideoComments(url) {

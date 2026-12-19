@@ -118,6 +118,60 @@
             letter-spacing: -0.3px;
         }
 
+        .search-results {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+            gap: 12px;
+            margin-top: 18px;
+        }
+
+        .search-result-card {
+            display: grid;
+            grid-template-columns: minmax(95px, 128px) minmax(0, 1fr);
+            align-items: start;
+            gap: 12px;
+            padding: 12px;
+            border: 1px solid #e5e7eb;
+            border-radius: 11px;
+            background: #fff;
+        }
+
+        .search-result-thumbnail {
+            display: block;
+            width: 100%;
+            aspect-ratio: 16 / 9;
+            object-fit: cover;
+            border-radius: 7px;
+            background: #e5e7eb;
+        }
+
+        .search-result-title {
+            margin: 0 0 5px;
+            font-size: 15px;
+            line-height: 1.35;
+            overflow-wrap: anywhere;
+        }
+
+        .search-result-author {
+            margin: 0;
+            color: #6b7280;
+            font-size: 13px;
+            overflow-wrap: anywhere;
+        }
+
+        .search-result-button {
+            width: auto;
+            margin-top: 10px;
+            padding: 9px 11px;
+            font-size: 13px;
+        }
+
+        #searchStatus {
+            margin-top: 12px;
+            color: #4b5563;
+            font-size: 14px;
+        }
+
         .video-card {
             display: flex;
             align-items: center;
@@ -152,6 +206,10 @@
         }
 
         @media (max-width: 480px) {
+            .search-results {
+                grid-template-columns: 1fr;
+            }
+
             .video-thumbnail {
                 width: 112px;
             }
@@ -363,21 +421,37 @@
             Analizza le opinioni del pubblico attraverso i commenti di YouTube.
         </p>
 
-        <section class="panel">
-            <label for="videoUrl">Link del video YouTube</label>
+        <section class="panel" aria-labelledby="searchTitle">
+            <h2 class="section-title" id="searchTitle">Cerca un video su YouTube</h2>
+            <p class="small-note">Cerca per titolo, nome del canale o argomento. Puoi poi scegliere il video dai risultati.</p>
+            <label for="videoSearchInput">Cosa vuoi cercare?</label>
+            <input
+                type="search"
+                id="videoSearchInput"
+                placeholder="Es. recensione iPhone, nome del canale..."
+                autocomplete="off"
+                onkeydown="if (event.key === 'Enter') searchVideos()"
+            >
+            <button class="primary" id="searchButton" onclick="searchVideos()">
+                Cerca video
+            </button>
+            <div id="searchStatus" role="status" aria-live="polite"></div>
+            <div id="searchResults" class="search-results hidden" aria-label="Risultati della ricerca"></div>
+        </section>
 
+        <section class="panel" aria-labelledby="directLinkTitle">
+            <h2 class="section-title" id="directLinkTitle">Oppure incolla il link</h2>
+            <label for="videoUrl">Link del video YouTube</label>
             <input
                 type="url"
                 id="videoUrl"
                 placeholder="https://www.youtube.com/watch?v=..."
                 autocomplete="url"
             >
-
             <button class="primary" id="analyzeButton" onclick="analyzeVideo()">
                 Analizza i commenti
             </button>
-
-            <div id="status" role="status"></div>
+            <div id="status" role="status" aria-live="polite"></div>
         </section>
 
         <div id="result" class="hidden">
@@ -793,8 +867,93 @@ function renderFormattedText(container, text) {
             });
         }
 
-        async function analyzeVideo() {
-            const url = document.getElementById("videoUrl").value.trim();
+        async function searchVideos() {
+            const input = document.getElementById("videoSearchInput");
+            const button = document.getElementById("searchButton");
+            const status = document.getElementById("searchStatus");
+            const results = document.getElementById("searchResults");
+            const query = input.value.trim();
+
+            if (query.length < 2) {
+                status.textContent = "Inserisci almeno due caratteri per cercare.";
+                results.classList.add("hidden");
+                return;
+            }
+
+            button.disabled = true;
+            button.textContent = "Ricerca in corso...";
+            status.textContent = "Sto cercando i video su YouTube...";
+            results.replaceChildren();
+            results.classList.add("hidden");
+
+            try {
+                const response = await fetch(`/api/search-videos?q=${encodeURIComponent(query)}`, {
+                    cache: "no-store"
+                });
+                const data = await response.json();
+                if (!response.ok) {
+                    throw new Error(data.error || "Errore durante la ricerca dei video.");
+                }
+
+                renderVideoSearchResults(data.videos || []);
+                if (data.videos?.length) {
+                    status.textContent = data.videos.length === 20
+                        ? "Ecco i primi 20 risultati più pertinenti. Scegli un video per analizzarne i commenti."
+                        : `YouTube ha trovato ${data.videos.length} risultati. Scegli un video per analizzarne i commenti.`;
+                    results.classList.remove("hidden");
+                } else {
+                    status.textContent = "Non ho trovato video per questa ricerca. Prova con altre parole.";
+                }
+            } catch (error) {
+                status.textContent = "Ricerca non riuscita: " + error.message;
+            } finally {
+                button.disabled = false;
+                button.textContent = "Cerca video";
+            }
+        }
+
+        function renderVideoSearchResults(videos) {
+            const results = document.getElementById("searchResults");
+            results.replaceChildren();
+
+            videos.forEach(video => {
+                const card = document.createElement("article");
+                card.className = "search-result-card";
+
+                const thumbnail = document.createElement("img");
+                thumbnail.className = "search-result-thumbnail";
+                thumbnail.alt = "Anteprima: " + video.title;
+                thumbnail.loading = "lazy";
+                if (video.thumbnail) thumbnail.src = video.thumbnail;
+
+                const details = document.createElement("div");
+                const title = document.createElement("h3");
+                title.className = "search-result-title";
+                title.textContent = video.title;
+
+                const author = document.createElement("p");
+                author.className = "search-result-author";
+                author.textContent = video.author;
+
+                const analyzeButton = document.createElement("button");
+                analyzeButton.className = "primary search-result-button";
+                analyzeButton.type = "button";
+                analyzeButton.textContent = "Analizza commenti";
+                analyzeButton.addEventListener("click", () => {
+                    const videoUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(video.id)}`;
+                    document.getElementById("videoUrl").value = videoUrl;
+                    analyzeVideo(videoUrl);
+                });
+
+                details.append(title, author, analyzeButton);
+                card.append(thumbnail, details);
+                results.appendChild(card);
+            });
+        }
+
+        async function analyzeVideo(urlOverride) {
+            const urlInput = document.getElementById("videoUrl");
+            const url = (urlOverride || urlInput.value).trim();
             if (!url) {
                 document.getElementById("status").textContent =
                     "Inserisci il link di un video YouTube.";
